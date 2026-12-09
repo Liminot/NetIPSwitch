@@ -1,0 +1,51 @@
+﻿param([switch]$SelfTest)
+
+$ErrorActionPreference = 'Stop'
+$appDir = Split-Path -Parent $PSScriptRoot
+
+if ($SelfTest) {
+    & (Join-Path $appDir 'tests\SelfTest.ps1')
+    exit $LASTEXITCODE
+}
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal -ArgumentList @($identity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    try {
+        $exeName = $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })
+        $exe = Join-Path $PSHOME $exeName
+        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"{0}"' -f $PSCommandPath))
+        Start-Process -FilePath $exe -Verb RunAs -ArgumentList $arguments | Out-Null
+        exit 0
+    } catch {
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.MessageBox]::Show('管理员授权已取消，程序无法修改网卡配置。', '倍福控制器连接工具',
+            [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        exit 1
+    }
+}
+
+$state = $null
+try {
+    foreach ($name in @('Common', 'Network', 'Discovery')) {
+        Import-Module (Join-Path $PSScriptRoot ('modules\NetIPSwitch.' + $name + '.psm1')) -Force -DisableNameChecking
+    }
+    $state = Initialize-NetIPSwitchState -AppDir $appDir
+    $config = Get-NetIPSwitchConfig -State $state
+    $dependency = Get-NetIPSwitchDependencyStatus -Configured ([string]$config.tsharkPath)
+    if ($dependency.TsharkPath -and $dependency.TsharkPath -ne $config.tsharkPath) {
+        $config.tsharkPath = $dependency.TsharkPath
+        Save-NetIPSwitchConfig -State $state -Config $config
+    }
+    Write-NetIPSwitchLog -State $state -Message ('程序启动；PowerShell ' + $PSVersionTable.PSVersion + '；' + $dependency.Message)
+    . (Join-Path $PSScriptRoot 'ui\MainForm.ps1')
+    Show-NetIPSwitchMainForm -State $state -Config $config
+    exit 0
+} catch {
+    if ($state) { Write-NetIPSwitchLog -State $state -Level 'ERROR' -Message ('启动失败：' + $_.Exception.ToString()) }
+    Add-Type -AssemblyName System.Windows.Forms
+    $detail = $(if ($state) { [Environment]::NewLine + '日志：' + $state.LogFile } else { '' })
+    [System.Windows.Forms.MessageBox]::Show('程序启动失败：' + $_.Exception.Message + $detail, '倍福控制器连接工具',
+        [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+    exit 1
+}
