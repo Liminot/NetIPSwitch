@@ -104,7 +104,7 @@ function Get-TsharkDevice {
 function Invoke-ArpSniff {
     param([string]$Tshark, [string]$Device, [int]$Seconds, $Ouis)
     $arguments = @(
-        '-i', $Device, '-f', 'arp or nbns', '-a', ('duration:' + $Seconds), '-n', '-l', '-T', 'fields',
+        '-i', $Device, '-f', 'arp or udp port 137', '-a', ('duration:' + $Seconds), '-n', '-l', '-T', 'fields',
         '-e', 'eth.src', '-e', 'arp.src.proto_ipv4', '-e', 'arp.dst.proto_ipv4', '-e', 'arp.opcode', '-e', 'ip.src',
         '-E', 'separator=,', '-E', 'occurrence=f', '-E', 'quote=n'
     )

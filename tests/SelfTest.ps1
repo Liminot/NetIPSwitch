@@ -95,12 +95,15 @@ Invoke-Test 'tshark 正常 stderr 不中断 ARP 解析' {
     try {
         Set-Content -LiteralPath $fake -Encoding ASCII -Value @(
             '@echo off',
+            'echo %* > "%~dp0args.txt"',
             'echo Capturing on test 1>&2',
             'echo 00:01:05:89:03:8c,192.168.1.10,192.168.1.87,2',
             'exit /b 0'
         )
         $hit = Invoke-ArpSniff -Tshark $fake -Device 'test' -Seconds 1 -Ouis @('000105')
         Assert-Equal '192.168.1.10' $hit.IP '正常 stderr 导致嗅探被误判为失败'
+        $captureArgs = Get-Content -LiteralPath (Join-Path $temp 'args.txt') -Raw
+        Assert-True ($captureArgs.Contains('-f') -and $captureArgs.Contains('arp or udp port 137')) 'NBNS 未使用 UDP 137 BPF 捕获过滤器'
     } finally {
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
     }
