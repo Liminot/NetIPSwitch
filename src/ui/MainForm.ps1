@@ -190,12 +190,13 @@
     [void]$statusStrip.Items.Add($lblStatus)
     $statusStrip.SizingGrip = $false
     $form.Controls.Add($statusStrip)
+    $script:NetIPSwitchStatusLabel = $lblStatus
 
     $script:SuppressAdapterSelection = $false
 
     function Set-UiStatus {
         param([string]$Text)
-        $lblStatus.Text = $Text
+        $script:NetIPSwitchStatusLabel.Text = $Text
         [System.Windows.Forms.Application]::DoEvents()
     }
 
@@ -420,9 +421,9 @@
         try {
             $progressHandler = {
                 param($Stage, $Text)
-                $lblStatus.Text = $Text
+                $script:NetIPSwitchStatusLabel.Text = $Text
                 [System.Windows.Forms.Application]::DoEvents()
-            }.GetNewClosure()
+            }
             $result = Find-BeckhoffController -Adapter $selected -Config $Config -Progress $progressHandler
             foreach ($entry in $result.Diagnostics) { Write-NetIPSwitchLog -State $State -Message $entry }
             Update-DependencyStatus
@@ -453,7 +454,7 @@
             $lblFound.ForeColor = [System.Drawing.Color]::DarkGreen
             [void](Invoke-UiStaticConfiguration -Selected $selected -IP $matched.IP -Mask $matched.Mask -Gateway '' -Dns1 '' -Dns2 '' -ControllerIP ([string]$controller.IP))
         } catch {
-            Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message ('发现流程失败：' + $_.Exception.ToString())
+            Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message ('发现流程失败：' + $_.Exception.ToString() + [Environment]::NewLine + $_.InvocationInfo.PositionMessage + [Environment]::NewLine + $_.ScriptStackTrace)
             [void][System.Windows.Forms.MessageBox]::Show('发现流程失败：' + $_.Exception.Message + [Environment]::NewLine + '日志：' + $State.LogFile, '错误', 'OK', 'Error')
             Set-UiStatus '发现流程失败'
         } finally {
