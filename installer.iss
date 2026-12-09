@@ -1,22 +1,12 @@
-﻿; =====================================================================
-;  NetIPSwitch - Inno Setup 6 install script
-;  Build with build.ps1 (passes /DWiresharkInstaller=<file name>).
-;  This file MUST be saved as UTF-8 with BOM so ISCC reads Chinese correctly.
-;  Target: Inno Setup 6 (Unicode). Verified against 6.7.4 message set.
-; =====================================================================
-
-; Wireshark installer file name expected next to setup.exe ({src}).
-; build.ps1 overrides this via /DWiresharkInstaller=...
-#ifndef WiresharkInstaller
+﻿#ifndef WiresharkInstaller
   #define WiresharkInstaller "Wireshark-4.6.10-x64.exe"
 #endif
 
-#define MyAppName      "NetIPSwitch"
-#define MyAppVersion   "1.0.0"
+#define MyAppName      "倍福控制器连接工具"
+#define MyAppVersion   "2.0.0"
 #define MyAppPublisher "Internal Engineering Tool"
 
 [Setup]
-; Fixed AppId -> same AppId enables in-place overwrite upgrade.
 AppId={{450F1F7D-7186-4F59-85C8-72606F6AFC04}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
@@ -26,7 +16,6 @@ DefaultDirName={autopf}\NetIPSwitch
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
-; x64 engineer machines (Win10/11). Install in 64-bit mode so {pf} = Program Files.
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=dist
@@ -34,44 +23,40 @@ OutputBaseFilename=NetIPSwitch-Setup-{#MyAppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=assets\NetIPSwitch.ico
 ShowLanguageDialog=no
-UninstallDisplayIcon={sys}\netshell.dll,0
+UninstallDisplayIcon={app}\NetIPSwitch.exe
 UninstallDisplayName={#MyAppName}
 VersionInfoVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
-VersionInfoProductName={#MyAppName}
-; Internal use, unsigned. SmartScreen steps are documented in README.txt.
+VersionInfoProductName=NetIPSwitch
 CloseApplications=no
 RestartApplications=no
 
 [Languages]
-Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
+Name: "chinesesimplified"; MessagesFile: "vendor\ChineseSimplified.isl"
 
 [Files]
-; Program files (always refreshed on upgrade).
-Source: "NetIPSwitch.ps1"; DestDir: "{app}"; Flags: ignoreversion
-Source: "NetIPSwitch.bat"; DestDir: "{app}"; Flags: ignoreversion
-Source: "NetIPSwitch.vbs"; DestDir: "{app}"; Flags: ignoreversion
-Source: "README.txt";      DestDir: "{app}"; Flags: ignoreversion
-; User data: seed defaults on first install only; keep on upgrade; keep on uninstall.
-Source: "config.json";  DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
-Source: "presets.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "build\NetIPSwitch.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "README.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "vendor\{#WiresharkInstaller}"; DestDir: "{tmp}"; Flags: dontcopy
+
+[Dirs]
+Name: "{commonappdata}\NetIPSwitch"; Flags: uninsneveruninstall
+
+[InstallDelete]
+Type: files; Name: "{autodesktop}\NetIPSwitch.lnk"
 
 [Icons]
-; Desktop shortcut launches the hidden VBS wrapper (no console flash before UAC).
-Name: "{autodesktop}\NetIPSwitch"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\NetIPSwitch.vbs"""; WorkingDir: "{app}"; IconFilename: "{sys}\netshell.dll"; IconIndex: 0; Comment: "倍福控制器 IP 扫描 / 修改工具"
-
-[Run]
-; Optional: launch the Wireshark installer sitting next to setup.exe.
-; Shown only when Wireshark/Npcap is missing AND the installer file exists.
-Filename: "{src}\{#WiresharkInstaller}"; Description: "立即安装 Wireshark（含被动嗅探所需的 Npcap 驱动）"; Flags: postinstall skipifsilent shellexec unchecked; Check: WiresharkMissingAndInstallerAvailable
+Name: "{autodesktop}\倍福控制器连接工具"; Filename: "{app}\NetIPSwitch.exe"; WorkingDir: "{app}"; IconFilename: "{app}\NetIPSwitch.exe"; IconIndex: 0; Comment: "发现并连接倍福控制器"
 
 [Code]
 const
   WiresharkInstallerFile = '{#WiresharkInstaller}';
 
-// Locate tshark.exe in common install locations (mirrors the script's fallback).
 function FindTsharkPath(): string;
 var
   I: Integer;
@@ -85,17 +70,15 @@ begin
   if FileExists(P) then begin Result := P; Exit; end;
   P := ExpandConstant('{localappdata}\Programs\Wireshark\tshark.exe');
   if FileExists(P) then begin Result := P; Exit; end;
-  // Field laptops often install Wireshark on a non-system drive.
   Drives := 'CDEFGHIJKLMNOPQRSTUVWXYZ';
   for I := 1 to Length(Drives) do begin
-    P := Copy(Drives, I, 1) + ':\Program Files\Wireshark\tshark.exe';
+    P := Drives[I] + ':\Program Files\Wireshark\tshark.exe';
     if FileExists(P) then begin Result := P; Exit; end;
-    P := Copy(Drives, I, 1) + ':\Program Files (x86)\Wireshark\tshark.exe';
+    P := Drives[I] + ':\Program Files (x86)\Wireshark\tshark.exe';
     if FileExists(P) then begin Result := P; Exit; end;
   end;
 end;
 
-// Npcap driver presence: service key, driver file, or its wpcap.dll.
 function NpcapInstalled(): Boolean;
 begin
   Result :=
@@ -109,27 +92,38 @@ begin
   Result := (FindTsharkPath() <> '') and NpcapInstalled();
 end;
 
-// Gate for the postinstall checkbox: missing dependency AND installer available.
-function WiresharkMissingAndInstallerAvailable(): Boolean;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  InstallerPath: string;
+  ResultCode: Integer;
 begin
-  Result := (not WiresharkReady()) and
-            FileExists(ExpandConstant('{src}\' + WiresharkInstallerFile));
+  NeedsRestart := False;
+  Result := '';
+  if WiresharkReady() then Exit;
+
+  ExtractTemporaryFile(WiresharkInstallerFile);
+  InstallerPath := ExpandConstant('{tmp}\' + WiresharkInstallerFile);
+  if not FileExists(InstallerPath) then begin
+    Result := '无法提取内嵌的 Wireshark 安装包，安装已中止。';
+    Exit;
+  end;
+
+  if not Exec(InstallerPath, '', '', SW_SHOW, ewWaitUntilTerminated, ResultCode) then begin
+    Result := '无法启动 Wireshark 安装向导，安装已中止。';
+    Exit;
+  end;
+
+  if not WiresharkReady() then begin
+    Result := '被动嗅探需要 tshark 和 Npcap。请重新运行本安装包，在 Wireshark 向导中完成安装并勾选 Install Npcap。';
+    Exit;
+  end;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if CurPageID = wpFinished then begin
-    if WiresharkReady() then
-      WizardForm.FinishedLabel.Caption :=
-        'NetIPSwitch installation complete.' + #13#10#13#10 +
-        'Detected Wireshark (tshark) and the Npcap driver; sniffing discovery is ready to use.'
-    else
-      WizardForm.FinishedLabel.Caption :=
-        'NetIPSwitch installation complete.' + #13#10#13#10 +
-        'Wireshark / Npcap driver not detected; sniffing discovery is temporarily unavailable ' +
-        '(ARP/Ping scan still works).' + #13#10 +
-        'Run the Wireshark Windows x64 installer in the same folder as this setup, ' +
-        'and check "Install Npcap" during its installation.' + #13#10 +
-        'If that installer is not beside this setup, download it from https://www.wireshark.org/download.html.';
-  end;
+  if CurPageID = wpFinished then
+    WizardForm.FinishedLabel.Caption :=
+      '倍福控制器连接工具安装完成。' + #13#10#13#10 +
+      'tshark 与 Npcap 已就绪，完整发现功能可用。' + #13#10 +
+      '双击桌面快捷方式，选择连接控制器的网卡，然后点击“发现并连接”。';
 end;

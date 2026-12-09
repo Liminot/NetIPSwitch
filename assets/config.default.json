@@ -1,0 +1,13 @@
+{
+  "lastMac": "",
+  "preferDescription": "",
+  "nicknames": {},
+  "tsharkPath": "",
+  "npcapDevice": "",
+  "sniffSeconds": 30,
+  "myLastOctet": 87,
+  "beckhoffOuis": [ "000105" ],
+  "sweepExtraPrefixes": [],
+  "lastControllerIp": "",
+  "lastControllerMac": ""
+}

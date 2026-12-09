@@ -1,52 +1,50 @@
-# NetIPSwitch — 倍福控制器现场 IP 工具
+# NetIPSwitch
 
-一键改本机 IPv4，并自动发现同网段的 Beckhoff 控制器（OUI `00:01:05`）。
+“倍福控制器连接工具”的开发与构建仓库。目标平台为 Windows 10/11 x64，运行时使用 Windows PowerShell 5.1，无需安装 PowerShell 7。
 
-## 便携使用（U 盘）
+## 用户交付
 
-把整个文件夹拷到 U 盘即可，无安装步骤：
+只分发 `dist/NetIPSwitch-Setup-2.0.0.exe`。安装包内嵌经过签名验证的官方 Wireshark 安装器；缺少 tshark/Npcap 时，安装阶段必须完成官方图形向导，否则应用安装中止。
 
-| 文件 | 作用 |
-|------|------|
-| `NetIPSwitch.bat` | 启动入口（优先 PowerShell 7） |
-| `NetIPSwitch.ps1` | 主程序 |
-| `Install-Shortcut.bat` | 在当前用户桌面创建快捷方式（自动绑定本目录） |
-| `presets.json` | 常用网段预设 |
-| `config.json` | 本机状态/偏好（可随 U 盘带走） |
+## 源码结构
 
-**桌面快捷方式**
+- `src/Launcher.cs`：内嵌图标的原生启动器；桌面快捷方式指向编译后的 `NetIPSwitch.exe`。
+- `src/NetIPSwitch.ps1`：应用入口、管理员提权和模块加载。
+- `src/modules/NetIPSwitch.Common.psm1`：IP/MAC、配置迁移、预设、原子保存与日志。
+- `src/modules/NetIPSwitch.Network.psm1`：CIM 网卡快照、有线优先选择、静态地址/DHCP、回滚和 Ping。
+- `src/modules/NetIPSwitch.Discovery.psm1`：ARP 缓存、网段扫描、广播、30 秒 tshark ARP/NBNS 嗅探和统一发现接口。NBNS 支持 TC2 的链路本地广播。
+- `src/ui/MainForm.ps1`：主流程界面；手动网络设置默认折叠。
+- `assets/`：无本机路径和设备历史的默认资源；`NetIPSwitch.png`/`NetIPSwitch.ico` 为抽象 CX 系列控制器与绿色链路图标，ICO 含 16–256 px 七种尺寸。
+- `tests/SelfTest.ps1`：无第三方框架的回归测试。
 
-程序启动时会自检：桌面上的 `NetIPSwitch.lnk` 不存在、或它指向的 pwsh 已经失效（PowerShell 升级换目录）时，自动重建一个。
-不想要这个行为，在 `config.json` 里加 `"autoShortcut": false`。
-
-**性能**
-
-- 网卡清单与 IP/掩码/网关/DNS 一次性全量取（直查 CIM 类），按 `ifIndex` 建快照；
-  切换网卡只是查字典，不再每次去打 WMI。
-- 相比逐项 `Get-Net*`（本机冷启动每个模块 2 秒以上），首次加载从 ~8 秒降到 ~1.5 秒，切换网卡从 ~4.5 秒降到 1 毫秒内。
-- 「显示虚拟网卡」仍走官方 `Get-NetAdapter`（含 WAN Miniport 等隐藏适配器），首次勾选会慢 2~3 秒。
-
-**依赖**
-
-- Windows 10/11，运行时需**管理员**（改 IP / 部分发现功能）
-- 可选：Wireshark 的 `tshark.exe`（嗅探发现）。查找顺序：
-  1. `config.json` 里的 `tsharkPath`（若路径仍存在）
-  2. 本目录 / `Tools\` / `Wireshark\` 下的 `tshark.exe`
-  3. 宿主机 `C:\Program Files\Wireshark\` 或 PATH
-
-**典型流程**
-
-1. 双击 `NetIPSwitch.bat`（或桌面快捷方式），允许 UAC
-2. 选中接 PLC 的有线网卡
-3. 点「发现控制器」→ 确认后自动填入同网段本机 IP 并应用
-4. 打开 TwinCAT / 浏览器连控制器
-
-找不到设备时：插拔网线或给控制器上电（制造 link-up），再点一次「发现控制器」。根治办法是在 TwinCAT 里给控制器配固定 IP，不要依赖 169.254。
+用户状态位于 `%ProgramData%\NetIPSwitch`，日志位于其 `logs` 子目录。旧安装目录配置只在目标配置不存在时迁移。
 
 ## 自测
 
 ```bat
-powershell -NoProfile -ExecutionPolicy Bypass -File NetIPSwitch.ps1 -SelfTest
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\SelfTest.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File tests\SelfTest.ps1
 ```
 
-不需要管理员；用于检查网卡枚举、OUI、tshark 接口匹配等。
+追加 `-IncludeLive` 可执行本机只读网卡枚举和 tshark/Npcap 检测。失败返回非零退出码。含中文的 PowerShell 文件必须为 UTF-8 BOM。
+
+## 构建
+
+构建输入：
+
+- `tools/InnoSetup6/ISCC.exe`，或系统安装的 Inno Setup 6；
+- Windows 自带的 .NET Framework 4.x C# 编译器，用于生成带图标的启动器；
+- `vendor/ChineseSimplified.isl`；
+- `vendor/Wireshark-*-x64.exe`，必须具有 Wireshark Foundation 的有效 Authenticode 签名。
+
+```bat
+powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
+```
+
+构建只编译并验证，不修改源码编码。输出为 `dist/NetIPSwitch-Setup-2.0.0.exe`，不会再生成双文件交付集。
+
+## 验收与版本
+
+按 `ACCEPTANCE.md` 完成干净 VM、依赖取消、真实控制器、升级/卸载和回滚验收。当前只使用本地 Git：`v1.0.0-baseline` 保存原始代码；重构分支为 `refactor/single-file-delivery`。`v2.0.0` 仅在完整验收后创建。
+
+设计见 `docs/superpowers/specs/2026-12-09-single-setup-refactor-design.md`，实施步骤见 `docs/superpowers/plans/2026-12-09-netipswitch-refactor.md`。

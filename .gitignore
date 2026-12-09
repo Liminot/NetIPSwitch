@@ -1,5 +1,7 @@
+build/
 build-artifacts/
 dist/
+NetIPSwitch/
 tools/
 vendor/*.exe
 vendor/_ws_parts/
