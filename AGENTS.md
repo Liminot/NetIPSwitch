@@ -34,7 +34,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 
 ## 版本管理
 
-当前仅使用本地 Git，不配置远端、不推送。原始版本标签为 `v1.0.0-baseline`；分阶段提交，`v2.0.0` 仅在完整验收后创建。构建产物和大型工具二进制不进入源码历史。
+主分支为 `main`，公开远端为 `https://github.com/Liminot/NetIPSwitch`。版本使用 Git 标签管理；`v2.0.0` 在新机器实际使用验收后创建。构建产物和大型工具二进制不进入源码历史。公开历史已移除原始 `config.json` 中的真实设备与本机状态。
 
 ## 当前状态
 

@@ -45,6 +45,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 
 ## 验收与版本
 
-按 `ACCEPTANCE.md` 完成干净 VM、依赖取消、真实控制器、升级/卸载和回滚验收。当前只使用本地 Git：`v1.0.0-baseline` 保存原始代码；重构分支为 `refactor/single-file-delivery`。`v2.0.0` 仅在完整验收后创建。
+按 `ACCEPTANCE.md` 完成干净 VM、依赖取消、真实控制器、升级/卸载和回滚验收。主分支为 `main`，公开仓库为 <https://github.com/Liminot/NetIPSwitch>；发布版本使用 Git 标签管理，构建产物不进入源码历史。
 
 设计见 `docs/superpowers/specs/2026-12-09-single-setup-refactor-design.md`，实施步骤见 `docs/superpowers/plans/2026-12-09-netipswitch-refactor.md`。
