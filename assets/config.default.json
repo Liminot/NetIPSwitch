@@ -4,7 +4,7 @@
   "nicknames": {},
   "tsharkPath": "",
   "npcapDevice": "",
-  "sniffSeconds": 10,
+  "sniffSeconds": 30,
   "myLastOctet": 87,
   "beckhoffOuis": [ "000105" ],
   "sweepExtraPrefixes": [],

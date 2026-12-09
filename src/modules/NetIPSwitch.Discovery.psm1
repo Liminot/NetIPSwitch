@@ -99,9 +99,18 @@ function Invoke-ArpSniff {
         '-e', 'eth.src', '-e', 'arp.src.proto_ipv4', '-e', 'arp.dst.proto_ipv4', '-e', 'arp.opcode',
         '-E', 'separator=,', '-E', 'occurrence=f', '-E', 'quote=n'
     )
-    try { $output = @(& $Tshark $arguments 2>&1) } catch { throw ('ARP 嗅探启动失败：' + $_.Exception.Message) }
-    $exitCode = $LASTEXITCODE
-    if ($exitCode -ne 0) { throw ('tshark 嗅探失败，退出码 ' + $exitCode + '：' + (($output | Select-Object -First 3) -join ' ')) }
+    $errorFile = [System.IO.Path]::GetTempFileName()
+    $previousErrorAction = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        try { $output = @(& $Tshark $arguments 2>$errorFile) } catch { throw ('ARP 嗅探启动失败：' + $_.Exception.Message) }
+        $exitCode = $LASTEXITCODE
+        $errorText = $(if (Test-Path -LiteralPath $errorFile) { (Get-Content -LiteralPath $errorFile -Raw -ErrorAction SilentlyContinue) } else { '' })
+        if ($exitCode -ne 0) { throw ('tshark 嗅探失败，退出码 ' + $exitCode + '：' + $errorText.Trim()) }
+    } finally {
+        $ErrorActionPreference = $previousErrorAction
+        Remove-Item -LiteralPath $errorFile -Force -ErrorAction SilentlyContinue
+    }
     foreach ($line in $output) {
         $result = ConvertFrom-TsharkArpLine -Line ([string]$line) -Ouis $Ouis
         if ($result) { return $result }
@@ -259,5 +268,5 @@ function Find-BeckhoffController {
 
 Export-ModuleMember -Function @(
     'Test-BeckhoffMac', 'ConvertFrom-TsharkArpLine', 'Find-TsharkPath', 'Test-NpcapAvailable',
-    'Get-NetIPSwitchDependencyStatus', 'Add-BeckhoffHit', 'Find-BeckhoffController'
+    'Get-NetIPSwitchDependencyStatus', 'Add-BeckhoffHit', 'Find-BeckhoffController', 'Invoke-ArpSniff'
 )

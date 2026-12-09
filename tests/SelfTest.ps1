@@ -83,6 +83,24 @@ Invoke-Test 'tshark ARP 字段解析' {
     Assert-True ($null -eq $other) '其他厂商 ARP 被误命中'
 }
 
+Invoke-Test 'tshark 正常 stderr 不中断 ARP 解析' {
+    $temp = Join-Path $env:TEMP ('NetIPSwitch-Test-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $temp -Force | Out-Null
+    $fake = Join-Path $temp 'tshark.cmd'
+    try {
+        Set-Content -LiteralPath $fake -Encoding ASCII -Value @(
+            '@echo off',
+            'echo Capturing on test 1>&2',
+            'echo 00:01:05:89:03:8c,192.168.1.10,192.168.1.87,2',
+            'exit /b 0'
+        )
+        $hit = Invoke-ArpSniff -Tshark $fake -Device 'test' -Seconds 1 -Ouis @('000105')
+        Assert-Equal '192.168.1.10' $hit.IP '正常 stderr 导致嗅探被误判为失败'
+    } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
+    }
+}
+
 Invoke-Test '控制器按 MAC 去重' {
     $map = [ordered]@{}
     Add-BeckhoffHit -FoundMap $map -Res @{ IP = '192.168.1.10'; Mac = '00-01-05-89-03-8C' } -How 'ARP 缓存'
@@ -101,6 +119,8 @@ Invoke-Test '首选网卡推断' {
     Assert-Equal 3 $pick.Item.Index '记住的离线网卡不应覆盖在线有线网卡'
     $pick2 = Select-PreferredAdapter -Adapters $cards -Config @{ lastMac = 'AA0000000003'; preferDescription = '' }
     Assert-Equal 3 $pick2.Item.Index '记住的在线网卡未优先'
+    $pick3 = Select-PreferredAdapter -Adapters $cards -Config @{ lastMac = 'AA0000000001'; preferDescription = '' }
+    Assert-Equal 3 $pick3.Item.Index '记住的 WLAN 不应覆盖新接入的有线网卡'
 }
 
 Invoke-Test '干净默认配置' {
@@ -116,6 +136,7 @@ Invoke-Test '干净默认配置' {
         Assert-Equal '' $cfg.lastMac '默认配置带入网卡历史'
         Assert-Equal '' $cfg.lastControllerIp '默认配置带入控制器历史'
         Assert-Equal '' $cfg.tsharkPath '默认配置带入本机路径'
+        Assert-Equal 30 $cfg.sniffSeconds '第四阶段默认嗅探时间不是 30 秒'
         $cfg.lastControllerIp = '192.168.1.10'
         Save-NetIPSwitchConfig -State $s -Config $cfg
         $reload = Get-NetIPSwitchConfig -State $s
@@ -131,14 +152,15 @@ Invoke-Test '旧安装配置迁移且不覆盖新配置' {
     $app = Join-Path $temp 'app'
     $state = Join-Path $temp 'state'
     New-Item -ItemType Directory -Path $app -Force | Out-Null
-    Set-Content -LiteralPath (Join-Path $app 'config.json') -Value '{ "myLastOctet": 99 }' -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $app 'config.json') -Value '{ "myLastOctet": 99, "sniffSeconds": 10 }' -Encoding UTF8
     Set-Content -LiteralPath (Join-Path $app 'presets.json') -Value '[{ "name": "test", "prefix": "10.", "mask": "255.0.0.0", "gateway": "" }]' -Encoding UTF8
     try {
         $s = Initialize-NetIPSwitchState -AppDir $app -StateRoot $state
         Assert-True (Test-Path -LiteralPath $s.ConfigFile) '旧配置未迁移'
         $cfg = Get-NetIPSwitchConfig -State $s
         Assert-Equal 99 $cfg.myLastOctet '迁移配置值错误'
-        Set-Content -LiteralPath $s.ConfigFile -Value '{ "myLastOctet": 100 }' -Encoding UTF8
+        Assert-Equal 30 $cfg.sniffSeconds '旧嗅探时间未升级到 30 秒'
+        Set-Content -LiteralPath $s.ConfigFile -Value '{ "myLastOctet": 100, "sniffSeconds": 10 }' -Encoding UTF8
         Initialize-NetIPSwitchState -AppDir $app -StateRoot $state | Out-Null
         Assert-Equal 100 (Get-NetIPSwitchConfig -State $s).myLastOctet '重复初始化覆盖了新配置'
     } finally {

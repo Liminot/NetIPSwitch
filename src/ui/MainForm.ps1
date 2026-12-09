@@ -239,15 +239,18 @@
                 return
             }
             $target = $null
+            $reason = ''
             if ($SelectMac) {
                 $normalized = Normalize-Mac $SelectMac
                 $target = @($cards | Where-Object { (Normalize-Mac $_.Mac) -eq $normalized } | Select-Object -First 1)[0]
+                if ($target) { $reason = '当前网卡：' + $target.Name + '（' + $(if ($target.Status -eq 'Up') { '已连接' } else { '已断开' }) + '）' }
             }
             if (-not $target) {
                 $pick = Select-PreferredAdapter -Adapters $cards -Config $Config
-                if ($pick) { $target = $pick.Item; Set-UiStatus $pick.Reason }
+                if ($pick) { $target = $pick.Item; $reason = $pick.Reason }
             }
             if ($target) { $cmbAdapter.SelectedItem = $target } else { $cmbAdapter.SelectedIndex = 0 }
+            if ($reason) { Set-UiStatus $reason }
         } finally {
             $script:SuppressAdapterSelection = $false
         }
@@ -317,7 +320,7 @@
     $btnAdvanced.Add_Click({
         $advanced.Visible = -not $advanced.Visible
         if ($advanced.Visible) {
-            $form.ClientSize = New-Object System.Drawing.Size -ArgumentList @(560, 650)
+            $form.ClientSize = New-Object System.Drawing.Size -ArgumentList @(560, 700)
             $btnAdvanced.Text = '收起手动网络设置 ▴'
         } else {
             $form.ClientSize = New-Object System.Drawing.Size -ArgumentList @(560, 360)
@@ -327,14 +330,20 @@
         $btnAdvanced.Location = New-Object System.Drawing.Point -ArgumentList @(12, $y)
         $btnDiagnostics.Location = New-Object System.Drawing.Point -ArgumentList @(322, $y)
         $btnClose.Location = New-Object System.Drawing.Point -ArgumentList @(442, $y)
+        $btnAdvanced.BringToFront()
+        $btnDiagnostics.BringToFront()
+        $btnClose.BringToFront()
     })
 
     $cmbAdapter.Add_SelectedIndexChanged({
-        if (-not $script:SuppressAdapterSelection) { Update-UiAdapterInfo -Item $cmbAdapter.SelectedItem }
+        if (-not $script:SuppressAdapterSelection -and $cmbAdapter.SelectedItem) {
+            Update-UiAdapterInfo -Item $cmbAdapter.SelectedItem
+            Set-UiStatus ('当前网卡：' + $cmbAdapter.SelectedItem.Name + '（' + $(if ($cmbAdapter.SelectedItem.Status -eq 'Up') { '已连接' } else { '已断开' }) + '）')
+        }
     })
     $rbDhcp.Add_CheckedChanged({ Sync-UiInputs })
     $rbStatic.Add_CheckedChanged({ Sync-UiInputs })
-    $btnRefresh.Add_Click({ Reload-UiAdapters -SelectMac ([string]$cmbAdapter.SelectedItem.Mac) })
+    $btnRefresh.Add_Click({ Reload-UiAdapters })
     $chkVirtual.Add_CheckedChanged({ Reload-UiAdapters -SelectMac ([string]$cmbAdapter.SelectedItem.Mac) })
     $btnClose.Add_Click({ $form.Close() })
     $btnDiagnostics.Add_Click({ Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f $State.LogDirectory) })

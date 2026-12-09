@@ -85,13 +85,15 @@ function Select-PreferredAdapter {
         $matches = @($Adapters | Where-Object { (Normalize-Mac $_.Mac) -eq $lastMac } | Select-Object -First 1)
         if ($matches.Count -gt 0) { $byMac = $matches[0] }
     }
-    if ($byMac -and $byMac.Status -eq 'Up') {
+    $rememberedWireless = $byMac -and $byMac.Desc -match 'Wi-?Fi|Wireless|WLAN|802\.11'
+    if ($byMac -and $byMac.Status -eq 'Up' -and -not $rememberedWireless) {
         return @{ Item = $byMac; Reason = '按 MAC 记住的网卡（已连接）：' + $byMac.Name }
     }
     $up = @($Adapters | Where-Object { $_.Status -eq 'Up' -and $_.Desc -notmatch 'Wi-?Fi|Wireless|WLAN|802\.11' } | Select-Object -First 1)
     if ($up.Count -gt 0) {
         if ($byMac -and $byMac.Index -ne $up[0].Index) {
-            return @{ Item = $up[0]; Reason = '记住的网卡未插线，改用当前已连接的有线网卡：' + $up[0].Name }
+            $reason = $(if ($rememberedWireless) { '优先使用当前已连接的有线网卡：' } else { '记住的网卡未插线，改用当前已连接的有线网卡：' })
+            return @{ Item = $up[0]; Reason = $reason + $up[0].Name }
         }
         return @{ Item = $up[0]; Reason = '自动选中已连接的有线网卡：' + $up[0].Name }
     }
@@ -99,6 +101,9 @@ function Select-PreferredAdapter {
         $keyword = [string]$Config.preferDescription
         $matches = @($Adapters | Where-Object { $_.Desc -like ('*' + $keyword + '*') } | Select-Object -First 1)
         if ($matches.Count -gt 0) { return @{ Item = $matches[0]; Reason = '按网卡描述关键字选中：' + $matches[0].Name } }
+    }
+    if ($byMac -and $byMac.Status -eq 'Up') {
+        return @{ Item = $byMac; Reason = '无已连接的有线网卡，回退到：' + $byMac.Name }
     }
     if ($byMac) { return @{ Item = $byMac; Reason = '按 MAC 记住的网卡（当前未插线）：' + $byMac.Name } }
     $anyUp = @($Adapters | Where-Object { $_.Status -eq 'Up' } | Select-Object -First 1)

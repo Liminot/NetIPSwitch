@@ -82,7 +82,7 @@ function New-NetIPSwitchDefaultConfig {
         nicknames = @{}
         tsharkPath = ''
         npcapDevice = ''
-        sniffSeconds = 10
+        sniffSeconds = 30
         myLastOctet = 87
         beckhoffOuis = @('000105')
         sweepExtraPrefixes = @()
@@ -164,7 +164,7 @@ function Get-NetIPSwitchConfig {
     }
     $config.lastMac = Normalize-Mac $config.lastMac
     $config.lastControllerMac = Normalize-Mac $config.lastControllerMac
-    if ($config.sniffSeconds -lt 3) { $config.sniffSeconds = 3 }
+    if ($config.sniffSeconds -lt 30) { $config.sniffSeconds = 30 }
     if ($config.myLastOctet -lt 1 -or $config.myLastOctet -gt 254) { $config.myLastOctet = 87 }
     return $config
 }
