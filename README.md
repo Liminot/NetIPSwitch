@@ -8,7 +8,8 @@
 
 ## 源码结构
 
-- `src/NetIPSwitch.ps1`：唯一入口、管理员提权和模块加载。
+- `src/Launcher.cs`：内嵌图标的原生启动器；桌面快捷方式指向编译后的 `NetIPSwitch.exe`。
+- `src/NetIPSwitch.ps1`：应用入口、管理员提权和模块加载。
 - `src/modules/NetIPSwitch.Common.psm1`：IP/MAC、配置迁移、预设、原子保存与日志。
 - `src/modules/NetIPSwitch.Network.psm1`：CIM 网卡快照、有线优先选择、静态地址/DHCP、回滚和 Ping。
 - `src/modules/NetIPSwitch.Discovery.psm1`：ARP 缓存、网段扫描、广播、30 秒 tshark ARP/NBNS 嗅探和统一发现接口。NBNS 支持 TC2 的链路本地广播。
@@ -32,6 +33,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File tests\SelfTest.ps1
 构建输入：
 
 - `tools/InnoSetup6/ISCC.exe`，或系统安装的 Inno Setup 6；
+- Windows 自带的 .NET Framework 4.x C# 编译器，用于生成带图标的启动器；
 - `vendor/ChineseSimplified.isl`；
 - `vendor/Wireshark-*-x64.exe`，必须具有 Wireshark Foundation 的有效 Authenticode 签名。
 

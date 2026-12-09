@@ -25,7 +25,7 @@ SolidCompression=yes
 WizardStyle=modern
 SetupIconFile=assets\NetIPSwitch.ico
 ShowLanguageDialog=no
-UninstallDisplayIcon={app}\assets\NetIPSwitch.ico
+UninstallDisplayIcon={app}\NetIPSwitch.exe
 UninstallDisplayName={#MyAppName}
 VersionInfoVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
@@ -38,6 +38,7 @@ RestartApplications=no
 Name: "chinesesimplified"; MessagesFile: "vendor\ChineseSimplified.isl"
 
 [Files]
+Source: "build\NetIPSwitch.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "README.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -50,7 +51,7 @@ Name: "{commonappdata}\NetIPSwitch"; Flags: uninsneveruninstall
 Type: files; Name: "{autodesktop}\NetIPSwitch.lnk"
 
 [Icons]
-Name: "{autodesktop}\倍福控制器连接工具"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\src\NetIPSwitch.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\NetIPSwitch.ico"; IconIndex: 0; Comment: "发现并连接倍福控制器"
+Name: "{autodesktop}\倍福控制器连接工具"; Filename: "{app}\NetIPSwitch.exe"; WorkingDir: "{app}"; IconFilename: "{app}\NetIPSwitch.exe"; IconIndex: 0; Comment: "发现并连接倍福控制器"
 
 [Code]
 const

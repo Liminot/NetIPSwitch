@@ -65,7 +65,15 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
 }
 Write-Host "  $name；签名有效"
 
-Write-Host '[4/5] 编译一体化安装包…'
+Write-Host '[4/5] 编译图标启动器与一体化安装包…'
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not (Test-Path -LiteralPath $csc)) { throw '未找到 Windows .NET Framework C# 编译器。' }
+$buildDir = Join-Path $root 'build'
+New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
+$launcher = Join-Path $buildDir 'NetIPSwitch.exe'
+$icon = Join-Path $root 'assets\NetIPSwitch.ico'
+& $csc /nologo /target:winexe /platform:x64 /codepage:65001 /reference:System.Windows.Forms.dll "/win32icon:$icon" "/out:$launcher" (Join-Path $root 'src\Launcher.cs')
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $launcher)) { throw "启动器编译失败，退出码 $LASTEXITCODE" }
 $iscc = Find-ISCC
 & $iscc "/DWiresharkInstaller=$name" (Join-Path $root 'installer.iss')
 if ($LASTEXITCODE -ne 0) { throw "ISCC 编译失败，退出码 $LASTEXITCODE" }

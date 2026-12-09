@@ -6,7 +6,8 @@
 
 ## 结构
 
-- `src/NetIPSwitch.ps1`：唯一入口、提权和启动。
+- `src/Launcher.cs`：内嵌图标的原生启动器，编译为 `NetIPSwitch.exe`。
+- `src/NetIPSwitch.ps1`：应用入口、提权和启动。
 - `src/modules/`：通用、网卡、发现三个 PowerShell 模块。
 - `src/ui/MainForm.ps1`：WinForms 界面与事件。
 - `assets/`：不含个人状态的默认配置与预设。
