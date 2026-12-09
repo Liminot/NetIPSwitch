@@ -32,7 +32,8 @@ function Invoke-Test {
 $modulePaths = @(
     'NetIPSwitch.Common.psm1',
     'NetIPSwitch.Network.psm1',
-    'NetIPSwitch.Discovery.psm1'
+    'NetIPSwitch.Discovery.psm1',
+    'NetIPSwitch.Ads.psm1'
 )
 foreach ($name in $modulePaths) {
     $path = Join-Path $root ('src\modules\' + $name)
@@ -147,8 +148,11 @@ Invoke-Test '干净默认配置' {
         Assert-Equal 30 $cfg.sniffSeconds '第四阶段默认嗅探时间不是 30 秒'
         $cfg.lastControllerIp = '192.168.1.10'
         Save-NetIPSwitchConfig -State $s -Config $cfg
+        $cfg.language = 'en-US'
+        Save-NetIPSwitchConfig -State $s -Config $cfg
         $reload = Get-NetIPSwitchConfig -State $s
         Assert-Equal '192.168.1.10' $reload.lastControllerIp '配置保存后未持久化'
+        Assert-Equal 'en-US' $reload.language '语言偏好未持久化'
         Assert-True ((Get-Content -LiteralPath $s.ConfigFile -Raw) -notmatch [guid]::NewGuid().ToString('N')) '配置内容异常'
     } finally {
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
@@ -190,6 +194,92 @@ Invoke-Test '损坏 JSON 回退默认值' {
     } finally {
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
     }
+}
+
+Invoke-Test '静态 ADS 双向路由与 TC3 自签名参数' {
+    $temp = Join-Path $env:TEMP ('NetIPSwitch-Test-' + [guid]::NewGuid().ToString('N'))
+    $moduleRoot = Join-Path $temp 'modules'
+    $moduleDir = Join-Path $moduleRoot 'TcXaeMgmt'
+    New-Item -ItemType Directory -Path $moduleDir -Force | Out-Null
+    $moduleContent = @'
+function Add-AdsRoute {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [string[]]$Address,
+        [System.Management.Automation.PSCredential]$Credential,
+        [string]$RemotePersistance,
+        [switch]$SelfSigned,
+        [switch]$PassThru,
+        [switch]$Quiet
+    )
+    $global:LastRouteParams = @{
+        Address = $Address
+        RemotePersistance = $RemotePersistance
+        SelfSigned = $SelfSigned.IsPresent
+        Credential = $Credential
+        Quiet = $Quiet.IsPresent
+    }
+    return [pscustomobject]@{ Name = 'CX_TEST'; NetId = '169.254.218.191.1.1'; Address = $Address[0] }
+}
+function Test-AdsRoute {
+    [CmdletBinding()]
+    param([Parameter(ValueFromPipeline = $true)]$InputObject)
+    process { return [pscustomobject]@{ Success = $true; Name = $InputObject.Name } }
+}
+function Get-AdsRouteLastParams { return $global:LastRouteParams }
+Export-ModuleMember -Function Add-AdsRoute,Test-AdsRoute,Get-AdsRouteLastParams
+'@
+    Set-Content -LiteralPath (Join-Path $moduleDir 'TcXaeMgmt.psm1') -Value $moduleContent -Encoding UTF8
+    $oldModulePath = $env:PSModulePath
+    try {
+        $env:PSModulePath = $moduleRoot + ';' + $oldModulePath
+        Remove-Module NetIPSwitch.Ads,TcXaeMgmt -Force -ErrorAction SilentlyContinue
+        Import-Module (Join-Path $root 'src\modules\NetIPSwitch.Ads.psm1') -Force -DisableNameChecking
+        $credential = New-Object System.Management.Automation.PSCredential -ArgumentList @('Administrator', (ConvertTo-SecureString 'secret' -AsPlainText -Force))
+        $result = Add-NetIPSwitchStaticAdsRoute -ControllerIP '169.254.218.191' -Credential $credential -SelfSigned $true
+        $captured = Get-AdsRouteLastParams
+        Assert-Equal 'Static' $captured.RemotePersistance ('未显式创建静态路由：' + ($captured | ConvertTo-Json -Compress))
+        Assert-True $captured.SelfSigned 'TC3 未使用 SelfSigned'
+        Assert-Equal '169.254.218.191' $captured.Address[0] '控制器地址传递错误'
+        Assert-True $captured.Quiet '未禁用交互确认'
+        Assert-True $result.RouteVerified '路由验证结果未返回'
+        Assert-Equal 'CX_TEST' $result.Name '路由名称返回错误'
+        Assert-Equal '169.254.218.191.1.1' $result.NetId 'AMS NetId 返回错误'
+        $result2 = Add-NetIPSwitchStaticAdsRoute -ControllerIP '169.254.218.191' -Credential $credential -SelfSigned $false
+        $captured2 = Get-AdsRouteLastParams
+        Assert-True (-not $captured2.SelfSigned) 'TC2 兼容模式错误启用 SelfSigned'
+        Assert-True $result2.RouteVerified 'TC2 兼容模式验证失败'
+    } finally {
+        $env:PSModulePath = $oldModulePath
+        Remove-Module NetIPSwitch.Ads,TcXaeMgmt -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
+    }
+}
+
+Invoke-Test '中英文语言资源键完整且可格式化' {
+    $zh = Get-Content -LiteralPath (Join-Path $root 'assets\lang\zh-CN.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $en = Get-Content -LiteralPath (Join-Path $root 'assets\lang\en-US.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $zhKeys = @($zh.PSObject.Properties.Name | Sort-Object)
+    $enKeys = @($en.PSObject.Properties.Name | Sort-Object)
+    Assert-True ($zhKeys.Count -gt 20) '中文资源键数量异常'
+    Assert-Equal ($zhKeys -join ',') ($enKeys -join ',') '中英文资源键不一致'
+    $usedKeys = @()
+    foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File | Where-Object { $_.Extension -in @('.ps1', '.psm1') })) {
+        $content = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
+        foreach ($match in [regex]::Matches($content, "L\s+'([^']+)'")) { $usedKeys += $match.Groups[1].Value }
+    }
+    $missing = @($usedKeys | Sort-Object -Unique | Where-Object { $zhKeys -notcontains $_ })
+    Assert-Equal '' ($missing -join ',') '存在未定义的翻译键'
+    Initialize-NetIPSwitchLocalization -AppDir $root -Language 'en-US'
+    Assert-Equal 'Discover and connect' (L 'action.discover') '英文主按钮翻译错误'
+    $formatted = L 'status.controller_reachable' @('192.168.1.87', '192.168.1.10')
+    Assert-True ($formatted.Contains('192.168.1.87') -and $formatted.Contains('192.168.1.10')) '英文格式化参数未替换'
+    Initialize-NetIPSwitchLocalization -AppDir $root -Language 'zh-CN'
+    Assert-Equal '发现并连接' (L 'action.discover') '中文主按钮翻译错误'
+    Assert-Equal 'test.missing_key' (L 'test.missing_key') '缺失键没有回退为键名'
+    Assert-Equal 'en-US' (Resolve-NetIPSwitchLanguage 'en-US') '显式英文偏好未保留'
+    Assert-Equal 'zh-CN' (Resolve-NetIPSwitchLanguage 'zh-CN') '显式中文偏好未保留'
+    Assert-True ((Resolve-NetIPSwitchLanguage '') -in @('zh-CN', 'en-US')) '系统语言回退失败'
 }
 
 if ($IncludeLive) {

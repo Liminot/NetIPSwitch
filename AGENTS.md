@@ -2,15 +2,15 @@
 
 ## 目标
 
-交付一个 `NetIPSwitch-Setup-2.0.0.exe`，帮助 Windows 10/11 x64 用户发现倍福控制器、配置本机 IPv4 并验证连通。用户可见名称为“倍福控制器连接工具”，内部项目名保持 NetIPSwitch。
+交付 `NetIPSwitch-Setup-2.1.0.exe`，帮助 Windows 10/11 x64 用户发现倍福控制器、配置本机 IPv4、验证连通，并通过 TcXaeMgmt 添加静态双向 ADS 路由。应用支持中英文即时切换。内部项目名保持 NetIPSwitch。
 
 ## 结构
 
 - `src/Launcher.cs`：内嵌图标的原生启动器，编译为 `NetIPSwitch.exe`。
 - `src/NetIPSwitch.ps1`：应用入口、提权和启动。
-- `src/modules/`：通用、网卡、发现三个 PowerShell 模块。
-- `src/ui/MainForm.ps1`：WinForms 界面与事件。
-- `assets/`：不含个人状态的默认配置与预设。
+- `src/modules/`：通用、网卡、发现、ADS 路由四个 PowerShell 模块。
+- `src/ui/MainForm.ps1`：WinForms 界面、语言切换与事件。
+- `assets/`：默认配置、预设、图标及中英文语言资源。
 - `tests/SelfTest.ps1`：无第三方框架的自测，失败返回非零。
 - `installer.iss`、`build.ps1`：Inno Setup 单文件安装包构建。
 - `vendor/`：本地构建输入；EXE 不纳入 Git。
@@ -22,7 +22,8 @@
 - tshark 与 Npcap 必须在安装后可用；缺失时运行官方 Wireshark 图形安装器，失败则中止安装。
 - 配置和日志写入 `%ProgramData%\NetIPSwitch`，源码不得带入本机路径或真实设备历史。
 - UI 默认突出“发现并连接”，手动网络设置折叠保留。
-- 不扩展到 ADS/TwinCAT 内部数据读取，不做自动更新，不绕过 SmartScreen/UAC。
+- ADS 范围仅限静态双向路由与验证，不读取控制器变量或程序；不做自动更新，不绕过 SmartScreen/UAC。
+- ADS 凭据不得写入配置或日志；界面文案使用 `assets/lang` 中的固定键，不新增散落的中文硬编码。
 
 ## 命令
 
@@ -38,4 +39,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 
 ## 当前状态
 
-2026-12-09：基线 `b1e4045`；当前分支 `refactor/single-file-delivery`。模块、折叠界面、单文件安装器、有线刷新、30 秒 ARP/NBNS 嗅探已实现；NBNS 支持 TC2。抽象 CX 控制器图标已应用到 Setup、窗口、卸载项和快捷方式。最终实机验收状态以 `ACCEPTANCE.md` 为准。
+2026-12-09：稳定版本为 `v2.0.0`；当前分支 `feature/static-ads-route`。2.1.0 正在加入中英文即时切换和静态双向 ADS 路由；自动化结果与实机验收状态以 `ACCEPTANCE.md` 为准。

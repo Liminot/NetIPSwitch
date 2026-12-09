@@ -50,20 +50,24 @@ function Get-AdapterRaw {
     return @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -ne 'Not Present' })
 }
 
+function Get-AdapterDisplayText {
+    param($Adapter, $Config)
+    $nick = ''
+    $key = Normalize-Mac $Adapter.MacAddress
+    if (-not $key -and $Adapter.Mac) { $key = Normalize-Mac $Adapter.Mac }
+    if (-not $key -and $Adapter.MacAddress) { $key = Normalize-Mac $Adapter.MacAddress }
+    if ($key -and $Config -and $Config.nicknames -and $Config.nicknames.ContainsKey($key)) { $nick = [string]$Config.nicknames[$key] }
+    $label = $(if ($nick) { '[' + $nick + '] ' + [string]$Adapter.Name } else { [string]$Adapter.Name })
+    $shortMac = ''
+    if ($key -and $key.Length -ge 4) { $shortMac = $key.Substring($key.Length - 4) }
+    return $label + ' ·…' + $shortMac + '· ' + $(if ($Adapter.Status -eq 'Up') { L 'status.connected' } else { L 'status.disconnected' })
+}
+
 function Get-AdapterList {
     param([bool]$IncludeVirtual, $Config)
     $all = @(Get-AdapterRaw -IncludeVirtual $IncludeVirtual)
     $output = @()
     foreach ($adapter in $all) {
-        $nick = ''
-        $key = Normalize-Mac $adapter.MacAddress
-        if ($key -and $Config -and $Config.nicknames -and $Config.nicknames.ContainsKey($key)) {
-            $nick = [string]$Config.nicknames[$key]
-        }
-        $shortMac = ''
-        if ($key -and $key.Length -ge 4) { $shortMac = $key.Substring($key.Length - 4) }
-        $label = $(if ($nick) { '[' + $nick + '] ' + [string]$adapter.Name } else { [string]$adapter.Name })
-        $label += ' ·…' + $shortMac + '· ' + $(if ($adapter.Status -eq 'Up') { '已连接' } else { '已断开' })
         $output += [pscustomobject]@{
             Index = [int]$adapter.ifIndex
             Name = [string]$adapter.Name
@@ -71,7 +75,7 @@ function Get-AdapterList {
             Desc = [string]$adapter.InterfaceDescription
             Status = [string]$adapter.Status
             Speed = [string]$adapter.LinkSpeed
-            Text = $label
+            Text = Get-AdapterDisplayText -Adapter $adapter -Config $Config
         }
     }
     return @($output | Sort-Object -Property @{ Expression = { if ($_.Status -eq 'Up') { 0 } else { 1 } } }, Index)
@@ -87,34 +91,34 @@ function Select-PreferredAdapter {
     }
     $rememberedWireless = $byMac -and $byMac.Desc -match 'Wi-?Fi|Wireless|WLAN|802\.11'
     if ($byMac -and $byMac.Status -eq 'Up' -and -not $rememberedWireless) {
-        return @{ Item = $byMac; Reason = '按 MAC 记住的网卡（已连接）：' + $byMac.Name }
+        return @{ Item = $byMac; Reason = L 'network.remembered_up' @($byMac.Name) }
     }
     $up = @($Adapters | Where-Object { $_.Status -eq 'Up' -and $_.Desc -notmatch 'Wi-?Fi|Wireless|WLAN|802\.11' } | Select-Object -First 1)
     if ($up.Count -gt 0) {
         if ($byMac -and $byMac.Index -ne $up[0].Index) {
-            $reason = $(if ($rememberedWireless) { '优先使用当前已连接的有线网卡：' } else { '记住的网卡未插线，改用当前已连接的有线网卡：' })
-            return @{ Item = $up[0]; Reason = $reason + $up[0].Name }
+            $reason = $(if ($rememberedWireless) { L 'network.prefer_wired' @($up[0].Name) } else { L 'network.remembered_offline_use_wired' @($up[0].Name) })
+            return @{ Item = $up[0]; Reason = $reason }
         }
-        return @{ Item = $up[0]; Reason = '自动选中已连接的有线网卡：' + $up[0].Name }
+        return @{ Item = $up[0]; Reason = L 'network.auto_wired' @($up[0].Name) }
     }
     if ($Config.preferDescription) {
         $keyword = [string]$Config.preferDescription
         $matches = @($Adapters | Where-Object { $_.Desc -like ('*' + $keyword + '*') } | Select-Object -First 1)
-        if ($matches.Count -gt 0) { return @{ Item = $matches[0]; Reason = '按网卡描述关键字选中：' + $matches[0].Name } }
+        if ($matches.Count -gt 0) { return @{ Item = $matches[0]; Reason = L 'network.description_match' @($matches[0].Name) } }
     }
     if ($byMac -and $byMac.Status -eq 'Up') {
-        return @{ Item = $byMac; Reason = '无已连接的有线网卡，回退到：' + $byMac.Name }
+        return @{ Item = $byMac; Reason = L 'network.fallback' @($byMac.Name) }
     }
-    if ($byMac) { return @{ Item = $byMac; Reason = '按 MAC 记住的网卡（当前未插线）：' + $byMac.Name } }
+    if ($byMac) { return @{ Item = $byMac; Reason = L 'network.remembered_offline' @($byMac.Name) } }
     $anyUp = @($Adapters | Where-Object { $_.Status -eq 'Up' } | Select-Object -First 1)
-    if ($anyUp.Count -gt 0) { return @{ Item = $anyUp[0]; Reason = '无已连接的有线网卡，回退到：' + $anyUp[0].Name } }
+    if ($anyUp.Count -gt 0) { return @{ Item = $anyUp[0]; Reason = L 'network.fallback' @($anyUp[0].Name) } }
     $first = @($Adapters | Select-Object -First 1)
-    if ($first.Count -gt 0) { return @{ Item = $first[0]; Reason = '未找到已连接网卡，选中第一张：' + $first[0].Name } }
+    if ($first.Count -gt 0) { return @{ Item = $first[0]; Reason = L 'network.first_adapter' @($first[0].Name) } }
     return $null
 }
 
 function New-AdapterInfoRecord {
-    return [ordered]@{ IP = '(无)'; Mask = ''; Gateway = ''; DNS = ''; Dhcp = '未知'; Desc = ''; Mac = ''; Speed = '' }
+    return [ordered]@{ IP = (L 'network.no_value'); Mask = ''; Gateway = ''; DNS = ''; Dhcp = (L 'network.unknown'); Desc = ''; Mac = ''; Speed = '' }
 }
 
 function Get-NetSnapshot {
@@ -138,14 +142,14 @@ function Get-NetSnapshot {
         $index = [int]$interface.InterfaceIndex
         if (-not $map.ContainsKey($index)) { continue }
         $dhcp = $interface.Dhcp
-        $map[$index].Dhcp = $(if ($dhcp -eq 1 -or "$dhcp" -eq 'Enabled') { '自动 (DHCP)' } else { '手动 (静态)' })
+        $map[$index].Dhcp = $(if ($dhcp -eq 1 -or "$dhcp" -eq 'Enabled') { L 'network.dhcp_auto' } else { L 'network.static_short' })
     }
     foreach ($address in @(Get-CimInstance -Namespace $namespace -ClassName MSFT_NetIPAddress -ErrorAction SilentlyContinue)) {
         if ([int]$address.AddressFamily -ne 2) { continue }
         $index = [int]$address.InterfaceIndex
         if (-not $map.ContainsKey($index)) { continue }
         if ([string]$address.IPAddress -eq '127.0.0.1') { continue }
-        if ($map[$index].IP -ne '(无)') { continue }
+        if ($map[$index].IP -ne (L 'network.no_value')) { continue }
         $map[$index].IP = [string]$address.IPAddress
         $map[$index].Mask = Convert-PrefixToMask -Prefix ([int]$address.PrefixLength)
     }
@@ -201,7 +205,7 @@ function Set-StaticIPv4 {
                 Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
         }
         $prefix = Convert-MaskToPrefix -Mask $Mask
-        if ($prefix -le 0) { throw ('无法解析子网掩码：' + $Mask) }
+        if ($prefix -le 0) { throw (L 'network.invalid_mask' @($Mask)) }
         $parameters = @{ InterfaceIndex = $Index; IPAddress = $IP; PrefixLength = $prefix; ErrorAction = 'Stop' }
         if ($Gateway) { $parameters.DefaultGateway = $Gateway }
         New-NetIPAddress @parameters | Out-Null
@@ -262,6 +266,6 @@ function Test-ControllerConnection {
 }
 
 Export-ModuleMember -Function @(
-    'Get-AdapterList', 'Get-AdapterInfo', 'Select-PreferredAdapter', 'Set-StaticIPv4',
+    'Get-AdapterList', 'Get-AdapterDisplayText', 'Get-AdapterInfo', 'Select-PreferredAdapter', 'Set-StaticIPv4',
     'Set-DhcpIPv4', 'Test-ControllerConnection'
 )

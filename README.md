@@ -4,7 +4,9 @@
 
 ## 用户交付
 
-只分发 `dist/NetIPSwitch-Setup-2.0.0.exe`。安装包内嵌经过签名验证的官方 Wireshark 安装器；缺少 tshark/Npcap 时，安装阶段必须完成官方图形向导，否则应用安装中止。
+当前开发版本输出 `dist/NetIPSwitch-Setup-2.1.0.exe`。安装包内嵌经过签名验证的官方 Wireshark 安装器；缺少 tshark/Npcap 时，安装阶段必须完成官方图形向导，否则应用安装中止。
+
+2.1.0 增加应用内中英文即时切换，以及通过倍福官方 `TcXaeMgmt` 添加并验证静态双向 ADS 路由。语言偏好保存在 ProgramData；ADS 凭据只保存在内存中，不写配置或日志。
 
 ## 源码结构
 
@@ -13,7 +15,9 @@
 - `src/modules/NetIPSwitch.Common.psm1`：IP/MAC、配置迁移、预设、原子保存与日志。
 - `src/modules/NetIPSwitch.Network.psm1`：CIM 网卡快照、有线优先选择、静态地址/DHCP、回滚和 Ping。
 - `src/modules/NetIPSwitch.Discovery.psm1`：ARP 缓存、网段扫描、广播、30 秒 tshark ARP/NBNS 嗅探和统一发现接口。NBNS 支持 TC2 的链路本地广播。
-- `src/ui/MainForm.ps1`：主流程界面；手动网络设置默认折叠。
+- `src/modules/NetIPSwitch.Ads.psm1`：TcXaeMgmt 检测、静态双向路由和 Test-AdsRoute 验证。
+- `src/ui/MainForm.ps1`：主流程界面；手动网络设置默认折叠，支持中英文即时切换。
+- `assets/lang/`：键名一致的 `zh-CN.json` 与 `en-US.json`。
 - `assets/`：无本机路径和设备历史的默认资源；`NetIPSwitch.png`/`NetIPSwitch.ico` 为抽象 CX 系列控制器与绿色链路图标，ICO 含 16–256 px 七种尺寸。
 - `tests/SelfTest.ps1`：无第三方框架的回归测试。
 

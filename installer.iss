@@ -3,7 +3,7 @@
 #endif
 
 #define MyAppName      "倍福控制器连接工具"
-#define MyAppVersion   "2.0.0"
+#define MyAppVersion   "2.1.0"
 #define MyAppPublisher "Internal Engineering Tool"
 
 [Setup]

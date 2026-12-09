@@ -74,7 +74,7 @@ function Get-NetIPSwitchDependencyStatus {
         TsharkPath = $tshark
         NpcapInstalled = [bool]$npcap
         Ready = [bool]($tshark -and $npcap)
-        Message = $(if ($tshark -and $npcap) { '被动嗅探已就绪' } elseif (-not $tshark -and -not $npcap) { '缺少 tshark 与 Npcap' } elseif (-not $tshark) { '缺少 tshark' } else { '缺少 Npcap 驱动' })
+        Message = $(if ($tshark -and $npcap) { L 'dependency.ready' } elseif (-not $tshark -and -not $npcap) { L 'dependency.missing_both' } elseif (-not $tshark) { L 'dependency.missing_tshark' } else { L 'dependency.missing_npcap' })
     }
 }
 
@@ -88,8 +88,8 @@ function Get-TsharkDevice {
     }
     $normalizedGuid = $(if ($guid) { $guid.Trim('{', '}').ToUpper() } else { '' })
     $output = @()
-    try { $output = @(& $Tshark -D 2>$null) } catch { throw ('tshark 接口枚举失败：' + $_.Exception.Message) }
-    if ($LASTEXITCODE -ne 0) { throw "tshark -D 退出码 $LASTEXITCODE。" }
+    try { $output = @(& $Tshark -D 2>$null) } catch { throw (L 'dependency.enum_failed' @($_.Exception.Message)) }
+    if ($LASTEXITCODE -ne 0) { throw (L 'dependency.enum_exit' @($LASTEXITCODE)) }
     $first = $null
     foreach ($line in $output) {
         if ([string]$line -match '^\s*(\d+)\.\s+(\S+)\s*(.*)$') {
@@ -121,19 +121,19 @@ function Invoke-ArpSniff {
             $process = Start-Process -FilePath $Tshark -ArgumentList $processArgs -WindowStyle Hidden -PassThru `
                 -RedirectStandardOutput $outputFile -RedirectStandardError $errorFile -ErrorAction Stop
         } catch {
-            throw ('被动嗅探启动失败：' + $_.Exception.Message)
+            throw (L 'dependency.start_failed' @($_.Exception.Message))
         }
         $processHandle = $process.Handle
         $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
         while (-not $process.HasExited) {
             $remaining = [Math]::Max(0, [Math]::Ceiling($Seconds - $stopwatch.Elapsed.TotalSeconds))
-            & $Progress 4 ('4/4 嗅探 ARP/NBNS（剩余约 ' + $remaining + ' 秒）—— 可拖动窗口，请插拔网线或重启控制器')
+            & $Progress 4 (L 'discovery.stage_sniff_remaining' @($remaining))
             [void]$process.WaitForExit(100)
         }
         $process.WaitForExit()
         $exitCode = $process.ExitCode
         $errorText = (Get-Content -LiteralPath $errorFile -Raw -ErrorAction SilentlyContinue)
-        if ($exitCode -ne 0) { throw ('tshark 嗅探失败，退出码 ' + $exitCode + '：' + $errorText.Trim()) }
+        if ($exitCode -ne 0) { throw (L 'dependency.capture_failed' @($exitCode, $errorText.Trim())) }
         $output = @(Get-Content -LiteralPath $outputFile -ErrorAction SilentlyContinue)
     } finally {
         if ($stopwatch) { $stopwatch.Stop() }
@@ -226,19 +226,19 @@ function Add-BeckhoffHit {
 
 function Find-BeckhoffController {
     param($Adapter, $Config, [scriptblock]$Progress = {})
-    if (-not $Adapter) { throw '请先选择网卡。' }
+    if (-not $Adapter) { throw (L 'discovery.no_adapter') }
     $index = [int]$Adapter.Index
     $ouis = @($Config.beckhoffOuis)
     $found = [ordered]@{}
     $diagnostics = New-Object System.Collections.ArrayList
     $current = Get-AdapterInfo -Index $index
     $sourceIP = ''
-    if ($current.IP -and $current.IP -ne '(无)' -and (Test-ValidIP $current.IP)) { $sourceIP = [string]$current.IP }
+    if ($current.IP -and $current.IP -ne (L 'network.no_value') -and (Test-ValidIP $current.IP)) { $sourceIP = [string]$current.IP }
 
-    & $Progress 1 '1/4 检查 ARP 缓存…'
+    & $Progress 1 (L 'discovery.stage_cache')
     $hits = @(Get-BeckhoffFromNeighborCache -Index $index -Ouis $ouis)
-    Add-BeckhoffHit -FoundMap $found -Results $hits -How 'ARP 缓存'
-    [void]$diagnostics.Add(('ARP 缓存：{0} 台' -f $hits.Count))
+    Add-BeckhoffHit -FoundMap $found -Results $hits -How (L 'discovery.arp_cache')
+    [void]$diagnostics.Add((L 'discovery.cache_count' @($hits.Count)))
 
     if ($found.Count -eq 0) {
         $prefixes = New-Object System.Collections.ArrayList
@@ -251,42 +251,42 @@ function Find-BeckhoffController {
         foreach ($prefix in @($Config.sweepExtraPrefixes)) { if ($prefix) { [void]$prefixes.Add([string]$prefix) } }
         $prefixes = @($prefixes | Select-Object -Unique)
         if ($prefixes.Count -gt 0) {
-            & $Progress 2 ('2/4 扫描网段 ' + ($prefixes -join ' ') + '0/24…')
+            & $Progress 2 (L 'discovery.stage_sweep' @($prefixes -join ' '))
             $neighbors = @(Invoke-ArpSweep -Index $index -BasePrefixes $prefixes -SourceIP $sourceIP)
             $hits = @($neighbors | Where-Object { Test-BeckhoffMac -Mac $_.LinkLayerAddress -Ouis $ouis } |
                 ForEach-Object { [pscustomobject]@{ IP = [string]$_.IPAddress; Mac = [string]$_.LinkLayerAddress } })
-            Add-BeckhoffHit -FoundMap $found -Results $hits -How '网段扫描'
-            [void]$diagnostics.Add(('网段扫描：{0} 台' -f $hits.Count))
+            Add-BeckhoffHit -FoundMap $found -Results $hits -How (L 'discovery.sweep')
+            [void]$diagnostics.Add((L 'discovery.sweep_count' @($hits.Count)))
         } else {
-            [void]$diagnostics.Add('网段扫描：无可用本机或历史网段')
+            [void]$diagnostics.Add((L 'discovery.no_sweep'))
         }
     }
 
     if ($found.Count -eq 0) {
-        & $Progress 3 '3/4 广播探测…'
+        & $Progress 3 (L 'discovery.stage_broadcast')
         Invoke-BroadcastPing -Targets @('169.254.255.255', '255.255.255.255') -SourceIP $sourceIP
         $hits = @(Get-BeckhoffFromNeighborCache -Index $index -Ouis $ouis)
-        Add-BeckhoffHit -FoundMap $found -Results $hits -How '广播探测'
-        [void]$diagnostics.Add(('广播探测：{0} 台' -f $hits.Count))
+        Add-BeckhoffHit -FoundMap $found -Results $hits -How (L 'discovery.broadcast')
+        [void]$diagnostics.Add((L 'discovery.broadcast_count' @($hits.Count)))
     }
 
     $dependency = Get-NetIPSwitchDependencyStatus -Configured ([string]$Config.tsharkPath)
     if ($found.Count -eq 0) {
         if ($dependency.Ready) {
             try {
-                & $Progress 4 '4/4 定位抓包接口…'
+                & $Progress 4 (L 'discovery.stage_device')
                 $device = Get-TsharkDevice -Tshark $dependency.TsharkPath -Index $index -NpcapDevice ([string]$Config.npcapDevice)
-                if (-not $device) { throw 'tshark 未返回可用抓包接口。' }
-                & $Progress 4 ('4/4 嗅探 ARP/NBNS（' + $Config.sniffSeconds + ' 秒）—— 请现在插拔网线或重启控制器')
+                if (-not $device) { throw (L 'discovery.no_device') }
+                & $Progress 4 (L 'discovery.stage_sniff' @($Config.sniffSeconds))
                 $hit = Invoke-ArpSniff -Tshark $dependency.TsharkPath -Device $device -Seconds ([int]$Config.sniffSeconds) -Ouis $ouis -Progress $Progress
-                $how = $(if ($hit -and $hit.Protocol -eq 'NBNS') { 'NBNS 嗅探' } else { 'ARP 嗅探' })
+                $how = $(if ($hit -and $hit.Protocol -eq 'NBNS') { L 'discovery.nbns_sniff' } else { L 'discovery.arp_sniff' })
                 Add-BeckhoffHit -FoundMap $found -Results $hit -How $how
-                [void]$diagnostics.Add($(if ($hit) { $how + '：命中' } else { '被动嗅探：超时未捕获 Beckhoff ARP/NBNS' }))
+                [void]$diagnostics.Add($(if ($hit) { L 'discovery.hit' @($how) } else { L 'discovery.timeout' }))
             } catch {
-                [void]$diagnostics.Add('ARP 嗅探错误：' + $_.Exception.Message)
+                [void]$diagnostics.Add((L 'discovery.error' @($_.Exception.Message)))
             }
         } else {
-            [void]$diagnostics.Add('ARP 嗅探不可用：' + $dependency.Message)
+            [void]$diagnostics.Add((L 'discovery.unavailable' @($dependency.Message)))
         }
     }
 
