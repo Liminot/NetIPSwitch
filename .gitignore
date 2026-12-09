@@ -1,0 +1,7 @@
+build-artifacts/
+dist/
+tools/
+vendor/*.exe
+vendor/_ws_parts/
+vendor/_ws_resume.sh
+*.log
