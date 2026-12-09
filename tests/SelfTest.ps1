@@ -81,6 +81,11 @@ Invoke-Test 'tshark ARP 字段解析' {
     Assert-Equal '192.168.1.10' $reply.IP 'ARP 应答应取源地址'
     $other = ConvertFrom-TsharkArpLine -Line 'e4:1f:d5:26:57:73,192.168.1.20,192.168.1.87,2' -Ouis @('000105')
     Assert-True ($null -eq $other) '其他厂商 ARP 被误命中'
+    $nbns = ConvertFrom-TsharkArpLine -Line '00:01:05:89:03:8c,,,,169.254.218.191' -Ouis @('000105')
+    Assert-Equal '169.254.218.191' $nbns.IP 'TC2 NBNS 源地址未识别'
+    Assert-Equal 'NBNS' $nbns.Protocol 'NBNS 协议类型未标记'
+    $otherNbns = ConvertFrom-TsharkArpLine -Line 'e4:1f:d5:26:57:73,,,,169.254.218.192' -Ouis @('000105')
+    Assert-True ($null -eq $otherNbns) '其他厂商 NBNS 被误命中'
 }
 
 Invoke-Test 'tshark 正常 stderr 不中断 ARP 解析' {

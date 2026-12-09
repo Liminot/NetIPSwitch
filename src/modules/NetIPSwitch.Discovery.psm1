@@ -20,10 +20,19 @@ function ConvertFrom-TsharkArpLine {
     $sourceIP = $fields[1].Trim()
     $destinationIP = $fields[2].Trim()
     $ip = ''
-    if ($sourceIP -and $sourceIP -ne '0.0.0.0' -and (Test-ValidIP $sourceIP)) { $ip = $sourceIP }
-    elseif (Test-ValidIP $destinationIP) { $ip = $destinationIP }
+    $protocol = ''
+    if ($sourceIP -and $sourceIP -ne '0.0.0.0' -and (Test-ValidIP $sourceIP)) {
+        $ip = $sourceIP
+        $protocol = 'ARP'
+    } elseif (Test-ValidIP $destinationIP) {
+        $ip = $destinationIP
+        $protocol = 'ARP'
+    } elseif ($fields.Count -ge 5 -and (Test-ValidIP $fields[4].Trim())) {
+        $ip = $fields[4].Trim()
+        $protocol = 'NBNS'
+    }
     if (-not $ip -or $ip -eq '255.255.255.255' -or $ip -eq '0.0.0.0') { return $null }
-    return [pscustomobject]@{ IP = $ip; Mac = $mac }
+    return [pscustomobject]@{ IP = $ip; Mac = $mac; Protocol = $protocol }
 }
 
 function Find-TsharkPath {
@@ -95,15 +104,15 @@ function Get-TsharkDevice {
 function Invoke-ArpSniff {
     param([string]$Tshark, [string]$Device, [int]$Seconds, $Ouis)
     $arguments = @(
-        '-i', $Device, '-f', 'arp', '-a', ('duration:' + $Seconds), '-n', '-l', '-T', 'fields',
-        '-e', 'eth.src', '-e', 'arp.src.proto_ipv4', '-e', 'arp.dst.proto_ipv4', '-e', 'arp.opcode',
+        '-i', $Device, '-f', 'arp or nbns', '-a', ('duration:' + $Seconds), '-n', '-l', '-T', 'fields',
+        '-e', 'eth.src', '-e', 'arp.src.proto_ipv4', '-e', 'arp.dst.proto_ipv4', '-e', 'arp.opcode', '-e', 'ip.src',
         '-E', 'separator=,', '-E', 'occurrence=f', '-E', 'quote=n'
     )
     $errorFile = [System.IO.Path]::GetTempFileName()
     $previousErrorAction = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        try { $output = @(& $Tshark $arguments 2>$errorFile) } catch { throw ('ARP 嗅探启动失败：' + $_.Exception.Message) }
+        try { $output = @(& $Tshark $arguments 2>$errorFile) } catch { throw ('被动嗅探启动失败：' + $_.Exception.Message) }
         $exitCode = $LASTEXITCODE
         $errorText = $(if (Test-Path -LiteralPath $errorFile) { (Get-Content -LiteralPath $errorFile -Raw -ErrorAction SilentlyContinue) } else { '' })
         if ($exitCode -ne 0) { throw ('tshark 嗅探失败，退出码 ' + $exitCode + '：' + $errorText.Trim()) }
@@ -247,10 +256,11 @@ function Find-BeckhoffController {
                 & $Progress 4 '4/4 定位抓包接口…'
                 $device = Get-TsharkDevice -Tshark $dependency.TsharkPath -Index $index -NpcapDevice ([string]$Config.npcapDevice)
                 if (-not $device) { throw 'tshark 未返回可用抓包接口。' }
-                & $Progress 4 ('4/4 嗅探 ARP（' + $Config.sniffSeconds + ' 秒）—— 请现在插拔网线或重启控制器')
+                & $Progress 4 ('4/4 嗅探 ARP/NBNS（' + $Config.sniffSeconds + ' 秒）—— 请现在插拔网线或重启控制器')
                 $hit = Invoke-ArpSniff -Tshark $dependency.TsharkPath -Device $device -Seconds ([int]$Config.sniffSeconds) -Ouis $ouis
-                Add-BeckhoffHit -FoundMap $found -Results $hit -How 'ARP 嗅探'
-                [void]$diagnostics.Add($(if ($hit) { 'ARP 嗅探：命中' } else { 'ARP 嗅探：超时未捕获 Beckhoff ARP' }))
+                $how = $(if ($hit -and $hit.Protocol -eq 'NBNS') { 'NBNS 嗅探' } else { 'ARP 嗅探' })
+                Add-BeckhoffHit -FoundMap $found -Results $hit -How $how
+                [void]$diagnostics.Add($(if ($hit) { $how + '：命中' } else { '被动嗅探：超时未捕获 Beckhoff ARP/NBNS' }))
             } catch {
                 [void]$diagnostics.Add('ARP 嗅探错误：' + $_.Exception.Message)
             }

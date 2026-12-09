@@ -17,7 +17,7 @@
 ## 核心约束
 
 - 兼容 Windows PowerShell 5.1；含中文的 `.ps1`/`.psm1` 必须保存为 UTF-8 BOM。
-- 保留 ARP 缓存、Ping 扫描、广播探测、tshark 嗅探顺序及静态 IP 失败回滚。
+- 保留 ARP 缓存、Ping 扫描、广播探测、tshark ARP/NBNS 嗅探顺序及静态 IP 失败回滚；NBNS 用于 TC2，仍按 Beckhoff OUI 过滤。
 - tshark 与 Npcap 必须在安装后可用；缺失时运行官方 Wireshark 图形安装器，失败则中止安装。
 - 配置和日志写入 `%ProgramData%\NetIPSwitch`，源码不得带入本机路径或真实设备历史。
 - UI 默认突出“发现并连接”，手动网络设置折叠保留。
@@ -37,4 +37,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 
 ## 当前状态
 
-2026-12-09：基线 `b1e4045`；当前分支 `refactor/single-file-delivery`。模块、折叠界面、单文件安装器及有线刷新/30 秒嗅探修复已实现；最终双运行时、构建和实机验收状态以 `ACCEPTANCE.md` 为准。
+2026-12-09：基线 `b1e4045`；当前分支 `refactor/single-file-delivery`。模块、折叠界面、单文件安装器、有线刷新、30 秒 ARP/NBNS 嗅探已实现；NBNS 支持 TC2。最终实机验收状态以 `ACCEPTANCE.md` 为准。
