@@ -37,4 +37,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 
 ## 当前状态
 
-2026-12-09：已建立本地 Git 基线 `b1e4045`，清理调试残留、下载分片和重复安装包；模块化重构进行中。
+2026-12-09：基线 `b1e4045`；当前分支 `refactor/single-file-delivery`。模块、折叠界面、单文件安装器及有线刷新/30 秒嗅探修复已实现；最终双运行时、构建和实机验收状态以 `ACCEPTANCE.md` 为准。
