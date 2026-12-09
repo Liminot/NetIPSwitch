@@ -102,22 +102,43 @@ function Get-TsharkDevice {
 }
 
 function Invoke-ArpSniff {
-    param([string]$Tshark, [string]$Device, [int]$Seconds, $Ouis)
+    param([string]$Tshark, [string]$Device, [int]$Seconds, $Ouis, [scriptblock]$Progress = {})
     $arguments = @(
         '-i', $Device, '-f', 'arp or udp port 137', '-a', ('duration:' + $Seconds), '-n', '-l', '-T', 'fields',
         '-e', 'eth.src', '-e', 'arp.src.proto_ipv4', '-e', 'arp.dst.proto_ipv4', '-e', 'arp.opcode', '-e', 'ip.src',
         '-E', 'separator=,', '-E', 'occurrence=f', '-E', 'quote=n'
     )
+    $processArgs = @($arguments | ForEach-Object {
+        $value = [string]$_
+        if ($value.Contains(' ')) { '"' + $value + '"' } else { $value }
+    })
+    $outputFile = [System.IO.Path]::GetTempFileName()
     $errorFile = [System.IO.Path]::GetTempFileName()
-    $previousErrorAction = $ErrorActionPreference
+    $process = $null
+    $stopwatch = $null
     try {
-        $ErrorActionPreference = 'Continue'
-        try { $output = @(& $Tshark $arguments 2>$errorFile) } catch { throw ('被动嗅探启动失败：' + $_.Exception.Message) }
-        $exitCode = $LASTEXITCODE
-        $errorText = $(if (Test-Path -LiteralPath $errorFile) { (Get-Content -LiteralPath $errorFile -Raw -ErrorAction SilentlyContinue) } else { '' })
+        try {
+            $process = Start-Process -FilePath $Tshark -ArgumentList $processArgs -WindowStyle Hidden -PassThru `
+                -RedirectStandardOutput $outputFile -RedirectStandardError $errorFile -ErrorAction Stop
+        } catch {
+            throw ('被动嗅探启动失败：' + $_.Exception.Message)
+        }
+        $processHandle = $process.Handle
+        $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+        while (-not $process.HasExited) {
+            $remaining = [Math]::Max(0, [Math]::Ceiling($Seconds - $stopwatch.Elapsed.TotalSeconds))
+            & $Progress 4 ('4/4 嗅探 ARP/NBNS（剩余约 ' + $remaining + ' 秒）—— 可拖动窗口，请插拔网线或重启控制器')
+            [void]$process.WaitForExit(100)
+        }
+        $process.WaitForExit()
+        $exitCode = $process.ExitCode
+        $errorText = (Get-Content -LiteralPath $errorFile -Raw -ErrorAction SilentlyContinue)
         if ($exitCode -ne 0) { throw ('tshark 嗅探失败，退出码 ' + $exitCode + '：' + $errorText.Trim()) }
+        $output = @(Get-Content -LiteralPath $outputFile -ErrorAction SilentlyContinue)
     } finally {
-        $ErrorActionPreference = $previousErrorAction
+        if ($stopwatch) { $stopwatch.Stop() }
+        if ($process) { $process.Dispose() }
+        Remove-Item -LiteralPath $outputFile -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $errorFile -Force -ErrorAction SilentlyContinue
     }
     foreach ($line in $output) {
@@ -257,7 +278,7 @@ function Find-BeckhoffController {
                 $device = Get-TsharkDevice -Tshark $dependency.TsharkPath -Index $index -NpcapDevice ([string]$Config.npcapDevice)
                 if (-not $device) { throw 'tshark 未返回可用抓包接口。' }
                 & $Progress 4 ('4/4 嗅探 ARP/NBNS（' + $Config.sniffSeconds + ' 秒）—— 请现在插拔网线或重启控制器')
-                $hit = Invoke-ArpSniff -Tshark $dependency.TsharkPath -Device $device -Seconds ([int]$Config.sniffSeconds) -Ouis $ouis
+                $hit = Invoke-ArpSniff -Tshark $dependency.TsharkPath -Device $device -Seconds ([int]$Config.sniffSeconds) -Ouis $ouis -Progress $Progress
                 $how = $(if ($hit -and $hit.Protocol -eq 'NBNS') { 'NBNS 嗅探' } else { 'ARP 嗅探' })
                 Add-BeckhoffHit -FoundMap $found -Results $hit -How $how
                 [void]$diagnostics.Add($(if ($hit) { $how + '：命中' } else { '被动嗅探：超时未捕获 Beckhoff ARP/NBNS' }))

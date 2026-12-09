@@ -186,7 +186,7 @@ function Save-NetIPSwitchConfig {
     try {
         [System.IO.File]::WriteAllText($temp, $json + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
         if (Test-Path -LiteralPath $State.ConfigFile) {
-            [System.IO.File]::Replace($temp, $State.ConfigFile, $null)
+            [System.IO.File]::Replace($temp, $State.ConfigFile, $State.ConfigFile + '.bak')
         } else {
             [System.IO.File]::Move($temp, $State.ConfigFile)
         }
