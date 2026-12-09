@@ -23,8 +23,9 @@ OutputBaseFilename=NetIPSwitch-Setup-{#MyAppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=assets\NetIPSwitch.ico
 ShowLanguageDialog=no
-UninstallDisplayIcon={sys}\netshell.dll,0
+UninstallDisplayIcon={app}\assets\NetIPSwitch.ico
 UninstallDisplayName={#MyAppName}
 VersionInfoVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
@@ -49,7 +50,7 @@ Name: "{commonappdata}\NetIPSwitch"; Flags: uninsneveruninstall
 Type: files; Name: "{autodesktop}\NetIPSwitch.lnk"
 
 [Icons]
-Name: "{autodesktop}\倍福控制器连接工具"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\src\NetIPSwitch.ps1"""; WorkingDir: "{app}"; IconFilename: "{sys}\netshell.dll"; IconIndex: 0; Comment: "发现并连接倍福控制器"
+Name: "{autodesktop}\倍福控制器连接工具"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\src\NetIPSwitch.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\NetIPSwitch.ico"; IconIndex: 0; Comment: "发现并连接倍福控制器"
 
 [Code]
 const

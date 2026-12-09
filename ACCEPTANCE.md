@@ -9,6 +9,7 @@
 - [x] Wireshark 安装包签名有效且签名者为 Wireshark Foundation。
 - [x] 只生成并分发 `dist/NetIPSwitch-Setup-2.0.0.exe`，无需同目录 Wireshark。
 - [x] 默认资源不包含本机 tshark 路径、真实网卡 MAC 或历史控制器地址。
+- [x] 新控制器图标已复看 16/24/32/48/64/128/256 px，Setup.exe 提取图标与源图一致。
 
 ## 2. 干净 Windows 10/11 x64 VM
 

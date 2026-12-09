@@ -7,6 +7,7 @@
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = '倍福控制器连接工具'
+    $form.Icon = New-Object System.Drawing.Icon -ArgumentList @((Join-Path $State.AppDir 'assets\NetIPSwitch.ico'))
     $form.Font = New-Object System.Drawing.Font -ArgumentList @('Microsoft YaHei UI', 9)
     $form.StartPosition = 'CenterScreen'
     $form.FormBorderStyle = 'FixedDialog'

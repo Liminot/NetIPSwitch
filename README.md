@@ -13,7 +13,7 @@
 - `src/modules/NetIPSwitch.Network.psm1`：CIM 网卡快照、有线优先选择、静态地址/DHCP、回滚和 Ping。
 - `src/modules/NetIPSwitch.Discovery.psm1`：ARP 缓存、网段扫描、广播、30 秒 tshark ARP/NBNS 嗅探和统一发现接口。NBNS 支持 TC2 的链路本地广播。
 - `src/ui/MainForm.ps1`：主流程界面；手动网络设置默认折叠。
-- `assets/`：无本机路径和设备历史的默认资源。
+- `assets/`：无本机路径和设备历史的默认资源；`NetIPSwitch.png`/`NetIPSwitch.ico` 为抽象 CX 系列控制器与绿色链路图标，ICO 含 16–256 px 七种尺寸。
 - `tests/SelfTest.ps1`：无第三方框架的回归测试。
 
 用户状态位于 `%ProgramData%\NetIPSwitch`，日志位于其 `logs` 子目录。旧安装目录配置只在目标配置不存在时迁移。

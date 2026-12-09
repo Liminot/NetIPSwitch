@@ -37,4 +37,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 
 ## 当前状态
 
-2026-12-09：基线 `b1e4045`；当前分支 `refactor/single-file-delivery`。模块、折叠界面、单文件安装器、有线刷新、30 秒 ARP/NBNS 嗅探已实现；NBNS 支持 TC2。最终实机验收状态以 `ACCEPTANCE.md` 为准。
+2026-12-09：基线 `b1e4045`；当前分支 `refactor/single-file-delivery`。模块、折叠界面、单文件安装器、有线刷新、30 秒 ARP/NBNS 嗅探已实现；NBNS 支持 TC2。抽象 CX 控制器图标已应用到 Setup、窗口、卸载项和快捷方式。最终实机验收状态以 `ACCEPTANCE.md` 为准。
