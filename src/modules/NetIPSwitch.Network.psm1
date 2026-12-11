@@ -250,16 +250,25 @@ function Set-DhcpIPv4 {
 }
 
 function Test-ControllerConnection {
-    param([string]$IPAddress, [int]$TimeoutMs = 800)
+    param([string]$IPAddress, [int]$TimeoutMs = 800, [int]$MaxAttempts = 4)
     $ping = New-Object System.Net.NetworkInformation.Ping
+    $lastStatus = 'Unknown'
     try {
-        $reply = $ping.Send($IPAddress, $TimeoutMs)
-        return [pscustomobject]@{
-            Success = ($reply -and $reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success)
-            Status = $(if ($reply) { [string]$reply.Status } else { 'Unknown' })
+        for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+            try {
+                $reply = $ping.Send($IPAddress, $TimeoutMs)
+                if ($reply) {
+                    $lastStatus = [string]$reply.Status
+                    if ($reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success) {
+                        return [pscustomobject]@{ Success = $true; Status = $lastStatus; Attempts = $attempt }
+                    }
+                }
+            } catch {
+                $lastStatus = $_.Exception.Message
+            }
+            if ($attempt -lt $MaxAttempts) { Start-Sleep -Milliseconds 200 }
         }
-    } catch {
-        return [pscustomobject]@{ Success = $false; Status = $_.Exception.Message }
+        return [pscustomobject]@{ Success = $false; Status = $lastStatus; Attempts = $MaxAttempts }
     } finally {
         $ping.Dispose()
     }

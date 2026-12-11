@@ -377,11 +377,11 @@
 
     function Invoke-UiAdsRoute {
         param([string]$ControllerIP)
-        $capability = Get-NetIPSwitchAdsCapability
+        $capability = Get-NetIPSwitchAdsCapability -AppDir $State.AppDir
         if (-not $capability.Available) {
             Set-UiStatus (L 'ads.unavailable_status')
             [void][System.Windows.Forms.MessageBox]::Show(
-                (L 'ads.unavailable_message'),
+                $capability.Message,
                 (L 'ads.unavailable_title'), 'OK', 'Information')
             return
         }
@@ -392,22 +392,54 @@
         $credentialInfo = Show-NetIPSwitchCredentialDialog -ControllerIP $ControllerIP
         if (-not $credentialInfo) { Set-UiStatus (L 'ads.cancelled'); return }
         Set-UiBusy $true
-        try {
-            Set-UiStatus (L 'ads.working')
-            $route = Add-NetIPSwitchStaticAdsRoute -ControllerIP $ControllerIP -Credential $credentialInfo.Credential -SelfSigned $credentialInfo.SelfSigned
-            Write-NetIPSwitchLog -State $State -Message ('ADS 静态路由已添加：' + $route.Name + '；NetId=' + $route.NetId + '；SelfSigned=' + $route.SelfSigned + '；Verified=' + $route.RouteVerified)
-            if (-not $route.RouteVerified) { throw (L 'ads.verify_failed') }
-            Set-UiStatus (L 'ads.ready' @($route.Name, $route.NetId))
-            [void][System.Windows.Forms.MessageBox]::Show(
-                (L 'ads.complete_message' @($route.Name, $route.NetId)),
-                (L 'ads.complete_title'), 'OK', 'Information')
-        } catch {
-            Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message ('ADS 路由失败：' + $_.Exception.ToString() + [Environment]::NewLine + $_.InvocationInfo.PositionMessage + [Environment]::NewLine + $_.ScriptStackTrace)
-            [void][System.Windows.Forms.MessageBox]::Show((L 'ads.error_message' @($_.Exception.Message, $State.LogFile)), (L 'ads.error_title'), 'OK', 'Error')
-            Set-UiStatus (L 'ads.error_status')
-        } finally {
-            Set-UiBusy $false
-        }
+        Set-UiStatus (L 'ads.working')
+        $script:AdsStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+        $script:AdsJob = Start-Job -ScriptBlock {
+            param($IP, $Credential, $SelfSigned, $AppDir)
+            Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+            Import-Module (Join-Path $AppDir 'src\modules\NetIPSwitch.Common.psm1') -Force -DisableNameChecking
+            Import-Module (Join-Path $AppDir 'src\modules\NetIPSwitch.Ads.psm1') -Force -DisableNameChecking
+            Initialize-NetIPSwitchLocalization -AppDir $AppDir
+            Add-NetIPSwitchStaticAdsRoute -ControllerIP $IP -Credential $Credential -SelfSigned $SelfSigned -AppDir $AppDir
+        } -ArgumentList $ControllerIP, $credentialInfo.Credential, $credentialInfo.SelfSigned, $State.AppDir
+        $script:AdsTimer = New-Object System.Windows.Forms.Timer
+        $script:AdsTimer.Interval = 250
+        $script:AdsTimer.Add_Tick({
+            if ($script:AdsJob.State -in @('NotStarted', 'Running')) {
+                if ($script:AdsStopwatch.Elapsed.TotalSeconds -lt 90) {
+                    $script:NetIPSwitchStatusLabel.Text = (L 'ads.working') + ' (' + [int]$script:AdsStopwatch.Elapsed.TotalSeconds + 's)'
+                    return
+                }
+                Stop-Job -Job $script:AdsJob -ErrorAction SilentlyContinue
+            }
+            $script:AdsTimer.Stop()
+            try {
+                if ($script:AdsJob.State -in @('Completed', 'Failed')) {
+                    $route = Receive-Job -Job $script:AdsJob -ErrorAction Stop
+                } elseif ($script:AdsJob.State -eq 'Stopped') {
+                    throw (L 'ads.timeout')
+                } else {
+                    throw (L 'ads.error_status')
+                }
+                Write-NetIPSwitchLog -State $State -Message ('ADS 静态路由已添加：' + $route.Name + '；NetId=' + $route.NetId + '；SelfSigned=' + $route.SelfSigned + '；Verified=' + $route.RouteVerified)
+                if (-not $route.RouteVerified) { throw (L 'ads.verify_failed') }
+                Set-UiStatus (L 'ads.ready' @($route.Name, $route.NetId))
+                [void][System.Windows.Forms.MessageBox]::Show(
+                    (L 'ads.complete_message' @($route.Name, $route.NetId)),
+                    (L 'ads.complete_title'), 'OK', 'Information')
+            } catch {
+                Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message ('ADS 路由失败：' + $_.Exception.ToString() + [Environment]::NewLine + $_.InvocationInfo.PositionMessage + [Environment]::NewLine + $_.ScriptStackTrace)
+                [void][System.Windows.Forms.MessageBox]::Show((L 'ads.error_message' @($_.Exception.Message, $State.LogFile)), (L 'ads.error_title'), 'OK', 'Error')
+                Set-UiStatus (L 'ads.error_status')
+            } finally {
+                Remove-Job -Job $script:AdsJob -Force -ErrorAction SilentlyContinue
+                $script:AdsJob = $null
+                $script:AdsStopwatch.Stop()
+                $script:AdsTimer.Dispose()
+                Set-UiBusy $false
+            }
+        })
+        $script:AdsTimer.Start()
     }
 
     $btnAdvanced.Add_Click({
@@ -574,6 +606,13 @@
         }
     })
 
+    $form.Add_FormClosing({
+        if ($script:AdsJob) {
+            Stop-Job -Job $script:AdsJob -ErrorAction SilentlyContinue
+            Remove-Job -Job $script:AdsJob -Force -ErrorAction SilentlyContinue
+            $script:AdsJob = $null
+        }
+    })
     Update-DependencyStatus
     $form.Add_Shown({ Reload-UiAdapters })
     [void]$form.ShowDialog()
@@ -618,7 +657,7 @@ function Show-NetIPSwitchCredentialDialog {
     $dialog.Controls.Add($password)
     $selfSigned = New-Object System.Windows.Forms.CheckBox
     $selfSigned.Text = L 'credential.selfsigned'
-    $selfSigned.Checked = $true
+    $selfSigned.Checked = $false
     $selfSigned.Location = New-Object System.Drawing.Point -ArgumentList @(14, 110)
     $selfSigned.Size = New-Object System.Drawing.Size -ArgumentList @(380, 40)
     $dialog.Controls.Add($selfSigned)

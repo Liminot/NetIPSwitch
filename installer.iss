@@ -41,6 +41,7 @@ Name: "chinesesimplified"; MessagesFile: "vendor\ChineseSimplified.isl"
 Source: "build\NetIPSwitch.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "vendor\TcXaeMgmt\*"; DestDir: "{app}\modules\TcXaeMgmt"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "vendor\{#WiresharkInstaller}"; DestDir: "{tmp}"; Flags: dontcopy
 

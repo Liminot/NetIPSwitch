@@ -3,7 +3,7 @@
 
 一、安装
 --------
-1. 只运行 NetIPSwitch-Setup-2.0.0.exe，无需另外复制 Wireshark。
+1. 只运行 NetIPSwitch-Setup-2.1.0.exe，无需另外复制 Wireshark。
 2. 未签名安装包如被 SmartScreen 拦截，点击“更多信息”→“仍要运行”；UAC 点击“是”。
 3. 如果电脑缺少 Wireshark/Npcap，会自动打开 Wireshark 官方安装向导。
    请完成安装并勾选 Install Npcap。取消或缺少组件会中止应用安装。
@@ -21,9 +21,9 @@
 Ping 未响应时仍可用 TwinCAT 或浏览器进一步检查；部分设备可能禁用 ICMP。
 
 网络应用成功后，可添加静态双向 ADS 路由：
-1. 本机需安装兼容的倍福 TcXaeMgmt / TwinCAT 3 管理组件。
+1. 安装包已内置 TcXaeMgmt 7.0.270；本机仍需运行兼容的 TwinCAT 3 Router/TcSysSrv 才能添加路由。
 2. 输入控制器 Windows 用户名和密码；凭据不会保存。
-3. TwinCAT 3 默认使用 ADS Secure 自签名证书；TC2 可取消该选项。
+3. 默认使用 TC2 兼容认证，适用于隔离调试网络；TC3 可勾选 ADS Secure 自签名证书。
 4. 程序调用 Add-AdsRoute 添加静态路由，并用 Test-AdsRoute 验证。
 
 主界面底部 Language 下拉框可在简体中文和 English 之间即时切换，无需重启。
@@ -38,3 +38,8 @@ Ping 未响应时仍可用 TwinCAT 或浏览器进一步检查；部分设备可
 --------------
 点击“诊断信息”打开日志目录。配置和日志位于 C:\ProgramData\NetIPSwitch。
 覆盖升级和卸载均保留该目录中的用户配置。卸载会删除程序文件和桌面快捷方式。
+
+五、版本状态
+------------
+本版本已在开发机完成真实控制器静态 ADS 路由验证；安装包在干净 Windows 10/11 x64
+实机上的安装验收仍待完成。

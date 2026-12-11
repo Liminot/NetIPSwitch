@@ -64,6 +64,11 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
     throw "Wireshark 签名验证失败：$($signature.Status)；$($signature.SignerCertificate.Subject)"
 }
 Write-Host "  $name；签名有效"
+$adsDll = Join-Path $vendor 'TcXaeMgmt\7.0.270\net462\TwinCAT.Management.dll'
+if (-not (Test-Path -LiteralPath $adsDll)) { throw "缺少 TcXaeMgmt 私有模块：$adsDll" }
+$adsSignature = Get-AuthenticodeSignature -LiteralPath $adsDll
+if ($adsSignature.Status -ne 'Valid') { throw "TcXaeMgmt 签名验证失败：$($adsSignature.Status)" }
+Write-Host '  TcXaeMgmt 7.0.270；签名有效'
 
 Write-Host '[4/5] 编译图标启动器与一体化安装包…'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

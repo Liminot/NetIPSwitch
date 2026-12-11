@@ -25,7 +25,7 @@ function Invoke-Test {
         Write-Host ('PASS  ' + $Name) -ForegroundColor Green
     } catch {
         $script:Failed++
-        Write-Host ('FAIL  ' + $Name + '：' + $_.Exception.Message) -ForegroundColor Red
+        Write-Host ('FAIL  ' + $Name + '：' + $_.Exception.Message + '；' + $_.InvocationInfo.PositionMessage) -ForegroundColor Red
     }
 }
 
@@ -60,7 +60,7 @@ Invoke-Test '掩码与前缀转换' {
 Invoke-Test 'MAC 规范化与 Beckhoff OUI' {
     Assert-Equal '00010589038C' (Normalize-Mac '00-01-05-89-03-8c') 'MAC 规范化错误'
     Assert-True (Test-BeckhoffMac '00:01:05:89:03:8C' @('000105')) 'Beckhoff OUI 未命中'
-    Assert-True (-not (Test-BeckhoffMac 'E4-1F-D5-26-57-73' @('000105'))) '其他 OUI 被误命中'
+    Assert-True (-not (Test-BeckhoffMac '02-11-22-33-44-55' @('000105'))) '其他 OUI 被误命中'
 }
 
 Invoke-Test '本机地址推算' {
@@ -202,52 +202,77 @@ Invoke-Test '静态 ADS 双向路由与 TC3 自签名参数' {
     $moduleDir = Join-Path $moduleRoot 'TcXaeMgmt'
     New-Item -ItemType Directory -Path $moduleDir -Force | Out-Null
     $moduleContent = @'
+Add-Type -TypeDefinition "namespace TwinCAT.Ads { public class AmsNetId { public AmsNetId(string address) {} } }"
 function Add-AdsRoute {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
         [string[]]$Address,
+        [object[]]$InputObject,
+        [string]$Name,
+        [string]$NetId,
+        [string]$IPOrHostName,
         [System.Management.Automation.PSCredential]$Credential,
         [string]$RemotePersistance,
+        [int]$Timeout,
         [switch]$SelfSigned,
         [switch]$PassThru,
         [switch]$Quiet
     )
+    $global:FakeRouteAdded = $true
     $global:LastRouteParams = @{
-        Address = $Address
+        Address = $(if ($Address) { $Address } elseif ($IPOrHostName) { $IPOrHostName } else { @($InputObject[0].Address) })
         RemotePersistance = $RemotePersistance
+        Timeout = $Timeout
+        TimeoutProvided = $PSBoundParameters.ContainsKey('Timeout')
         SelfSigned = $SelfSigned.IsPresent
         Credential = $Credential
         Quiet = $Quiet.IsPresent
     }
-    return [pscustomobject]@{ Name = 'CX_TEST'; NetId = '169.254.218.191.1.1'; Address = $Address[0] }
+    $global:LastRouteParams | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'last-route-params.json') -Encoding UTF8
+    return [pscustomobject]@{ Name = 'CX_TEST'; NetId = '169.254.218.191.1.1'; Address = $(if ($Address) { $Address[0] } elseif ($IPOrHostName) { $IPOrHostName } else { $InputObject[0].Address }) }
+}
+function Get-AdsRoute {
+    [CmdletBinding()]
+    param([switch]$All, [string]$Address, [switch]$Force, [string]$Name)
+    if ($Name -and -not $global:FakeRouteAdded) { return $null }
+    return [pscustomobject]@{ Name = $(if ($Name) { $Name } else { 'CX_TEST' }); NetId = '169.254.218.191.1.1'; Address = $(if ($Address) { $Address } else { '169.254.218.191' }) }
 }
 function Test-AdsRoute {
     [CmdletBinding()]
     param([Parameter(ValueFromPipeline = $true)]$InputObject)
     process { return [pscustomobject]@{ Success = $true; Name = $InputObject.Name } }
 }
-function Get-AdsRouteLastParams { return $global:LastRouteParams }
-Export-ModuleMember -Function Add-AdsRoute,Test-AdsRoute,Get-AdsRouteLastParams
+function Get-AdsRouteLastParams {
+    $path = Join-Path $PSScriptRoot 'last-route-params.json'
+    if (Test-Path -LiteralPath $path) { return Get-Content -LiteralPath $path -Raw | ConvertFrom-Json }
+    return $null
+}
+Export-ModuleMember -Function Add-AdsRoute,Get-AdsRoute,Test-AdsRoute,Get-AdsRouteLastParams
 '@
     Set-Content -LiteralPath (Join-Path $moduleDir 'TcXaeMgmt.psm1') -Value $moduleContent -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $moduleDir 'TcXaeMgmt.psd1') -Value "@{ ModuleVersion = '99.0.0'; RootModule = 'TcXaeMgmt.psm1' }" -Encoding ASCII
+    $fakeModulePath = Join-Path $moduleDir 'TcXaeMgmt.psd1'
     $oldModulePath = $env:PSModulePath
     try {
         $env:PSModulePath = $moduleRoot + ';' + $oldModulePath
         Remove-Module NetIPSwitch.Ads,TcXaeMgmt -Force -ErrorAction SilentlyContinue
         Import-Module (Join-Path $root 'src\modules\NetIPSwitch.Ads.psm1') -Force -DisableNameChecking
         $credential = New-Object System.Management.Automation.PSCredential -ArgumentList @('Administrator', (ConvertTo-SecureString 'secret' -AsPlainText -Force))
-        $result = Add-NetIPSwitchStaticAdsRoute -ControllerIP '169.254.218.191' -Credential $credential -SelfSigned $true
-        $captured = Get-AdsRouteLastParams
-        Assert-Equal 'Static' $captured.RemotePersistance ('未显式创建静态路由：' + ($captured | ConvertTo-Json -Compress))
-        Assert-True $captured.SelfSigned 'TC3 未使用 SelfSigned'
-        Assert-Equal '169.254.218.191' $captured.Address[0] '控制器地址传递错误'
+        $global:FakeRouteAdded = $false
+        $result = Add-NetIPSwitchStaticAdsRoute -ControllerIP '169.254.218.191' -Credential $credential -SelfSigned $true -ModulePath $fakeModulePath
+        $captured = Get-AdsRouteLastParams | Select-Object -First 1
+        Assert-Equal '' $captured.RemotePersistance '兼容性要求不额外指定 RemotePersistance'
+        Assert-True ($captured.TimeoutProvided -ne $true) '兼容性要求不额外指定 Timeout'
+        Assert-True ($captured.SelfSigned -eq $true) 'TC3 未使用 SelfSigned'
+        Assert-Equal '169.254.218.191' $captured.Address ('控制器地址传递错误：' + ($captured | ConvertTo-Json -Compress))
         Assert-True $captured.Quiet '未禁用交互确认'
         Assert-True $result.RouteVerified '路由验证结果未返回'
         Assert-Equal 'CX_TEST' $result.Name '路由名称返回错误'
         Assert-Equal '169.254.218.191.1.1' $result.NetId 'AMS NetId 返回错误'
-        $result2 = Add-NetIPSwitchStaticAdsRoute -ControllerIP '169.254.218.191' -Credential $credential -SelfSigned $false
-        $captured2 = Get-AdsRouteLastParams
-        Assert-True (-not $captured2.SelfSigned) 'TC2 兼容模式错误启用 SelfSigned'
+        $global:FakeRouteAdded = $false
+        $result2 = Add-NetIPSwitchStaticAdsRoute -ControllerIP '169.254.218.191' -Credential $credential -SelfSigned $false -ModulePath $fakeModulePath
+        $captured2 = Get-AdsRouteLastParams | Select-Object -First 1
+        Assert-True ($captured2.SelfSigned -ne $true) 'TC2 兼容模式错误启用 SelfSigned'
         Assert-True $result2.RouteVerified 'TC2 兼容模式验证失败'
     } finally {
         $env:PSModulePath = $oldModulePath

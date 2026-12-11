@@ -4,6 +4,8 @@ dist/
 NetIPSwitch/
 tools/
 vendor/*.exe
+vendor/TcXaeMgmt/
+vendor/*.nupkg
 vendor/_ws_parts/
 vendor/_ws_resume.sh
 *.log
