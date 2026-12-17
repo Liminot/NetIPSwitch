@@ -88,12 +88,13 @@ function New-NetIPSwitchDefaultConfig {
         sweepExtraPrefixes = @()
         lastControllerIp = ''
         lastControllerMac = ''
+        language = ''
     }
 }
 
 function Initialize-NetIPSwitchState {
     param([string]$AppDir, [string]$StateRoot = '')
-    if (-not $AppDir) { throw 'AppDir 不能为空。' }
+    if (-not $AppDir) { throw (L 'common.appdir_empty') }
     if (-not $StateRoot) {
         $StateRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'NetIPSwitch'
     }
@@ -143,11 +144,11 @@ function Get-NetIPSwitchConfig {
     try {
         $json = Read-NetIPSwitchJson $path
     } catch {
-        Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message ('配置读取失败，使用默认值：' + $_.Exception.Message)
+        Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message (L 'common.config_read_failed' @($_.Exception.Message))
         return $config
     }
 
-    foreach ($key in @('lastMac', 'preferDescription', 'tsharkPath', 'npcapDevice', 'lastControllerIp', 'lastControllerMac')) {
+    foreach ($key in @('lastMac', 'preferDescription', 'tsharkPath', 'npcapDevice', 'lastControllerIp', 'lastControllerMac', 'language')) {
         if ($json.PSObject.Properties.Name -contains $key) { $config[$key] = [string]$json.$key }
     }
     foreach ($key in @('sniffSeconds', 'myLastOctet')) {
@@ -192,7 +193,7 @@ function Save-NetIPSwitchConfig {
         }
     } catch {
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
-        Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message ('配置保存失败：' + $_.Exception.Message)
+        Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message (L 'common.config_save_failed' @($_.Exception.Message))
         throw
     }
 }
@@ -205,7 +206,7 @@ function Get-NetIPSwitchPresets {
             $items = @(Read-NetIPSwitchJson $path)
             if ($items.Count -gt 0) { return $items }
         } catch {
-            Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message ('预设读取失败：' + $_.Exception.Message)
+            Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message (L 'common.preset_read_failed' @($_.Exception.Message))
         }
     }
     return @(
@@ -214,8 +215,49 @@ function Get-NetIPSwitchPresets {
     )
 }
 
+function Resolve-NetIPSwitchLanguage {
+    param([string]$Configured = '')
+    if ($Configured -in @('zh-CN', 'en-US')) { return $Configured }
+    $culture = [System.Globalization.CultureInfo]::CurrentUICulture.Name
+    if ($culture -like 'zh-*') { return 'zh-CN' }
+    return 'en-US'
+}
+
+function Initialize-NetIPSwitchLocalization {
+    param([string]$AppDir, [string]$Language = '')
+    $script:NetIPSwitchLanguages = @{}
+    foreach ($name in @('zh-CN', 'en-US')) {
+        $path = Join-Path $AppDir ('assets\lang\' + $name + '.json')
+        $json = Read-NetIPSwitchJson $path
+        $strings = @{}
+        foreach ($property in $json.PSObject.Properties) { $strings[$property.Name] = [string]$property.Value }
+        $script:NetIPSwitchLanguages[$name] = $strings
+    }
+    $script:NetIPSwitchLanguage = Resolve-NetIPSwitchLanguage $Language
+}
+
+function Set-NetIPSwitchLanguage {
+    param([string]$Language)
+    $resolved = Resolve-NetIPSwitchLanguage $Language
+    $script:NetIPSwitchLanguage = $resolved
+    return $resolved
+}
+
+function L {
+    param([string]$Key, [object[]]$Arguments = @())
+    $format = $null
+    if ($script:NetIPSwitchLanguages -and $script:NetIPSwitchLanguages.ContainsKey($script:NetIPSwitchLanguage)) {
+        $table = $script:NetIPSwitchLanguages[$script:NetIPSwitchLanguage]
+        if ($table.ContainsKey($Key)) { $format = $table[$Key] }
+    }
+    if (-not $format) { return $Key }
+    if ($Arguments.Count -eq 0) { return $format }
+    return [string]::Format([System.Globalization.CultureInfo]::CurrentCulture, $format, $Arguments)
+}
+
 Export-ModuleMember -Function @(
     'Normalize-Mac', 'Test-ValidIP', 'Test-ValidMask', 'Convert-PrefixToMask', 'Convert-MaskToPrefix',
     'Get-MatchedLocalIP', 'New-NetIPSwitchDefaultConfig', 'Initialize-NetIPSwitchState', 'Write-NetIPSwitchLog',
-    'Get-NetIPSwitchConfig', 'Save-NetIPSwitchConfig', 'Get-NetIPSwitchPresets'
+    'Get-NetIPSwitchConfig', 'Save-NetIPSwitchConfig', 'Get-NetIPSwitchPresets',
+    'Resolve-NetIPSwitchLanguage', 'Initialize-NetIPSwitchLocalization', 'Set-NetIPSwitchLanguage', 'L'
 )

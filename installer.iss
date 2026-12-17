@@ -3,7 +3,7 @@
 #endif
 
 #define MyAppName      "倍福控制器连接工具"
-#define MyAppVersion   "2.0.0"
+#define MyAppVersion   "2.2.0"
 #define MyAppPublisher "Internal Engineering Tool"
 
 [Setup]
@@ -41,6 +41,7 @@ Name: "chinesesimplified"; MessagesFile: "vendor\ChineseSimplified.isl"
 Source: "build\NetIPSwitch.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "vendor\TcXaeMgmt\*"; DestDir: "{app}\modules\TcXaeMgmt"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "vendor\{#WiresharkInstaller}"; DestDir: "{tmp}"; Flags: dontcopy
 
@@ -56,14 +57,27 @@ Name: "{autodesktop}\倍福控制器连接工具"; Filename: "{app}\NetIPSwitch.
 [Code]
 const
   WiresharkInstallerFile = '{#WiresharkInstaller}';
+  WiresharkUninstallKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Wireshark';
 
 function FindTsharkPath(): string;
 var
   I: Integer;
   Drives: string;
   P: string;
+  InstallLocation: string;
 begin
   Result := '';
+  if RegQueryStringValue(HKLM32, WiresharkUninstallKey, 'InstallLocation', InstallLocation) then
+  begin
+    P := AddBackslash(InstallLocation) + 'tshark.exe';
+    if FileExists(P) then begin Result := P; Exit; end;
+  end;
+  if RegQueryStringValue(HKLM64, WiresharkUninstallKey, 'InstallLocation', InstallLocation) then
+  begin
+    P := AddBackslash(InstallLocation) + 'tshark.exe';
+    if FileExists(P) then begin Result := P; Exit; end;
+  end;
+
   P := ExpandConstant('{pf}\Wireshark\tshark.exe');
   if FileExists(P) then begin Result := P; Exit; end;
   P := ExpandConstant('{pf32}\Wireshark\tshark.exe');
@@ -92,6 +106,32 @@ begin
   Result := (FindTsharkPath() <> '') and NpcapInstalled();
 end;
 
+function WiresharkRegistered(): Boolean;
+begin
+  Result :=
+    RegKeyExists(HKLM32, WiresharkUninstallKey) or
+    RegKeyExists(HKLM64, WiresharkUninstallKey);
+end;
+
+function MissingDependencyMessage(ResultCode: Integer): String;
+var
+  HasTshark: Boolean;
+  HasNpcap: Boolean;
+  Detail: string;
+begin
+  HasTshark := FindTsharkPath() <> '';
+  HasNpcap := NpcapInstalled();
+  Detail := '';
+  if ResultCode <> 0 then
+    Detail := #13#10 + 'Wireshark 安装向导退出码：' + IntToStr(ResultCode);
+  if (not HasTshark) and (not HasNpcap) then
+    Result := '被动嗅探需要 tshark 和 Npcap，当前两者均未就绪。请重新运行本安装包，在 Wireshark 向导中完成 tshark 安装并勾选 Install Npcap。' + Detail
+  else if not HasTshark then
+    Result := '被动嗅探需要 tshark，但未检测到 tshark。请完整安装 Wireshark 或修复现有 Wireshark 的 tshark 组件后，重新运行本安装包。' + Detail
+  else
+    Result := '被动嗅探需要 Npcap，但未检测到 Npcap 驱动。请重新运行本安装包，在 Wireshark 向导中勾选 Install Npcap；若已有可用 Npcap，该复选框可能不可选。' + Detail;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   InstallerPath: string;
@@ -101,6 +141,20 @@ begin
   Result := '';
   if WiresharkReady() then Exit;
 
+  if WiresharkRegistered() then
+  begin
+    if MsgBox(
+         '检测到电脑已安装 Wireshark，但 tshark 或 Npcap 尚未就绪。' + #13#10 +
+         '继续可能打开与现有版本不同的内嵌 Wireshark 安装向导，并可能触发版本替换。' + #13#10 +
+         '建议先修复现有 Wireshark 的 tshark 组件或安装 Npcap。' + #13#10 + #13#10 +
+         '是否仍要继续运行内嵌 Wireshark 安装向导？',
+         mbConfirmation, MB_YESNO) <> IDYES then
+    begin
+      Result := '已取消内嵌 Wireshark 向导。请先修复现有 Wireshark 的 tshark 组件或安装 Npcap，然后重新运行本安装程序。';
+      Exit;
+    end;
+  end;
+
   ExtractTemporaryFile(WiresharkInstallerFile);
   InstallerPath := ExpandConstant('{tmp}\' + WiresharkInstallerFile);
   if not FileExists(InstallerPath) then begin
@@ -109,12 +163,12 @@ begin
   end;
 
   if not Exec(InstallerPath, '', '', SW_SHOW, ewWaitUntilTerminated, ResultCode) then begin
-    Result := '无法启动 Wireshark 安装向导，安装已中止。';
+    Result := '无法启动 Wireshark 安装向导（退出码：' + IntToStr(ResultCode) + '），安装已中止。';
     Exit;
   end;
 
   if not WiresharkReady() then begin
-    Result := '被动嗅探需要 tshark 和 Npcap。请重新运行本安装包，在 Wireshark 向导中完成安装并勾选 Install Npcap。';
+    Result := MissingDependencyMessage(ResultCode);
     Exit;
   end;
 end;

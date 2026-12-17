@@ -9,5 +9,6 @@
   "beckhoffOuis": [ "000105" ],
   "sweepExtraPrefixes": [],
   "lastControllerIp": "",
-  "lastControllerMac": ""
+  "lastControllerMac": "",
+  "language": ""
 }

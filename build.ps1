@@ -30,7 +30,7 @@ function Assert-Utf8Bom {
     }
 }
 
-Write-Host '== NetIPSwitch 2.0.0 单文件出包 ==' -ForegroundColor Cyan
+Write-Host '== NetIPSwitch 2.2.0 单文件出包 ==' -ForegroundColor Cyan
 Write-Host '[1/5] 检查源码语法与编码…'
 $sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File | Where-Object { $_.Extension -in @('.ps1', '.psm1') })
 $sourceFiles += Get-Item -LiteralPath (Join-Path $root 'tests\SelfTest.ps1')
@@ -64,6 +64,11 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
     throw "Wireshark 签名验证失败：$($signature.Status)；$($signature.SignerCertificate.Subject)"
 }
 Write-Host "  $name；签名有效"
+$adsDll = Join-Path $vendor 'TcXaeMgmt\7.0.270\net462\TwinCAT.Management.dll'
+if (-not (Test-Path -LiteralPath $adsDll)) { throw "缺少 TcXaeMgmt 私有模块：$adsDll" }
+$adsSignature = Get-AuthenticodeSignature -LiteralPath $adsDll
+if ($adsSignature.Status -ne 'Valid') { throw "TcXaeMgmt 签名验证失败：$($adsSignature.Status)" }
+Write-Host '  TcXaeMgmt 7.0.270；签名有效'
 
 Write-Host '[4/5] 编译图标启动器与一体化安装包…'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -79,7 +84,7 @@ $iscc = Find-ISCC
 if ($LASTEXITCODE -ne 0) { throw "ISCC 编译失败，退出码 $LASTEXITCODE" }
 
 Write-Host '[5/5] 验证唯一交付文件…'
-$setup = Join-Path $dist 'NetIPSwitch-Setup-2.0.0.exe'
+$setup = Join-Path $dist 'NetIPSwitch-Setup-2.2.0.exe'
 if (-not (Test-Path -LiteralPath $setup)) { throw "编译完成但未找到 $setup" }
 $item = Get-Item -LiteralPath $setup
 Write-Host ('  {0}  ({1:N0} bytes)' -f $item.FullName, $item.Length) -ForegroundColor Green
