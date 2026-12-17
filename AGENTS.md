@@ -60,3 +60,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 2026-12-17：Wireshark 依赖检测修复：安装器/主程序读取 HKLM32/HKLM64 `InstallLocation`，主程序 Configured 优先、默认配置 `tsharkPath` 为空；已注册但不完整时安装器先 Yes/No 确认，缺失提示区分 tshark/Npcap/两者；自动化 38/38；故障机（Wireshark 5.0.0、自定义中文+空格路径、Npcap 1.89）实机安装复测仍待执行。本轮未提交。
 
 2026-12-17：NetIPSwitch 2.2.0 构建完成：`dist/NetIPSwitch-Setup-2.2.0.exe`（111,123,767 bytes，SHA256 434A0CE015FC379479AE18D992FC0E08935150E00507CD90E56EEDEBEDB0D722）；Windows PowerShell 5.1 与 pwsh 自测均 38/38；故障机交互安装、完整干净 VM 矩阵、TC3 SelfSigned 等验收项仍未完成，发布不改变未勾选验收状态。
+
+2026-12-17：`v2.2.0` 已正式发布，Release 为 <https://github.com/Liminot/NetIPSwitch/releases/tag/v2.2.0>；发布合并提交 `9a707dc11b9db212e9e1d941aceb7dd550a86b42`，标签注释对象 `56a5d6bbb9f1b67a5aed757d3609ef82bfb328c5`，标签目标为发布合并提交。Release 安装包名称、大小与 SHA256 已同本地 `dist/NetIPSwitch-Setup-2.2.0.exe` 核对一致。
