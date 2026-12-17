@@ -249,32 +249,140 @@ function Set-DhcpIPv4 {
     }
 }
 
+function Test-IPv4InSubnet {
+    param([string]$Address, [string]$NetworkAddress, [int]$PrefixLength)
+    if ($PrefixLength -lt 0 -or $PrefixLength -gt 32) { return $false }
+    $addressIp = $null
+    $networkIp = $null
+    if (-not [System.Net.IPAddress]::TryParse($Address, [ref]$addressIp)) { return $false }
+    if (-not [System.Net.IPAddress]::TryParse($NetworkAddress, [ref]$networkIp)) { return $false }
+    if ($addressIp.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { return $false }
+    if ($networkIp.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { return $false }
+    $addressBytes = $addressIp.GetAddressBytes()
+    $networkBytes = $networkIp.GetAddressBytes()
+    $fullBytes = [int][Math]::Floor($PrefixLength / 8)
+    for ($i = 0; $i -lt $fullBytes; $i++) {
+        if ($addressBytes[$i] -ne $networkBytes[$i]) { return $false }
+    }
+    $remainingBits = $PrefixLength % 8
+    if ($remainingBits -gt 0) {
+        $mask = (0xFF -shl (8 - $remainingBits)) -band 0xFF
+        if (($addressBytes[$fullBytes] -band $mask) -ne ($networkBytes[$fullBytes] -band $mask)) { return $false }
+    }
+    return $true
+}
+
+function Get-LocalIPv4Addresses {
+    $adapters = @{}
+    foreach ($adapter in @(Get-NetAdapter -ErrorAction SilentlyContinue)) {
+        if ($null -ne $adapter.InterfaceIndex) { $adapters[[int]$adapter.InterfaceIndex] = $adapter }
+    }
+    foreach ($address in @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
+        $adapter = $adapters[[int]$address.InterfaceIndex]
+        [pscustomobject]@{
+            IPAddress = [string]$address.IPAddress
+            PrefixLength = [int]$address.PrefixLength
+            InterfaceIndex = [int]$address.InterfaceIndex
+            InterfaceAlias = [string]$address.InterfaceAlias
+            Status = $(if ($adapter) { [string]$adapter.Status } else { '' })
+        }
+    }
+}
+
+function Get-PingReasonText {
+    param([string]$Reason)
+    $known = @('timeout', 'unreachable', 'send_failed', 'no_reply')
+    if ($known -notcontains $Reason) { $Reason = 'no_reply' }
+    $key = 'ping.reason.' + $Reason
+    $text = L $key
+    if ($text -eq $key) { $text = L 'ping.reason.no_reply' }
+    return $text
+}
+
 function Test-ControllerConnection {
-    param([string]$IPAddress, [int]$TimeoutMs = 800, [int]$MaxAttempts = 4)
-    $ping = New-Object System.Net.NetworkInformation.Ping
-    $lastStatus = 'Unknown'
+    param(
+        [Parameter(Mandatory = $true)][string]$IPAddress,
+        [string]$LocalIP = '',
+        [int]$TimeoutMs = 800,
+        [int]$MaxAttempts = 5,
+        [int]$RetryDelayMs = 200,
+        [int]$AddressWaitMs = 2000,
+        [scriptblock]$PingFactory = { New-Object System.Net.NetworkInformation.Ping },
+        [scriptblock]$LocalAddressProvider = { Get-LocalIPv4Addresses }
+    )
+    $targetIp = $null
+    if (-not [System.Net.IPAddress]::TryParse($IPAddress, [ref]$targetIp) -or $targetIp.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+        return [pscustomobject]@{ Success = $false; Reason = 'no_reply'; Status = 'Invalid target address'; Attempts = 0 }
+    }
+
+    $localReady = $false
+    if ($AddressWaitMs -gt 0) {
+        $deadline = [DateTime]::UtcNow.AddMilliseconds($AddressWaitMs)
+        do {
+            try {
+                foreach ($candidate in @(& $LocalAddressProvider)) {
+                    if ($null -eq $candidate) { continue }
+                    if ([string]$candidate.Status -ne 'Up') { continue }
+                    if ([string]$candidate.IPAddress -like '127.*') { continue }
+                    if ([string]$candidate.InterfaceAlias -match '^Loopback') { continue }
+                    if ($LocalIP -and [string]$candidate.IPAddress -ne $LocalIP) { continue }
+                    $prefix = 0
+                    if (-not [int]::TryParse([string]$candidate.PrefixLength, [ref]$prefix)) { continue }
+                    if (Test-IPv4InSubnet -Address $IPAddress -NetworkAddress ([string]$candidate.IPAddress) -PrefixLength $prefix) {
+                        $localReady = $true
+                        break
+                    }
+                }
+            } catch { }
+            if ($localReady) { break }
+            if ([DateTime]::UtcNow -ge $deadline) { break }
+            Start-Sleep -Milliseconds 200
+        } while ($true)
+    }
+
+    $ping = & $PingFactory
+    $lastReplyStatus = $null
+    $lastExceptionText = $null
     try {
         for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
             try {
                 $reply = $ping.Send($IPAddress, $TimeoutMs)
-                if ($reply) {
-                    $lastStatus = [string]$reply.Status
+                if ($null -ne $reply) {
+                    $replyStatus = [string]$reply.Status
+                    $lastReplyStatus = $replyStatus
                     if ($reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success) {
-                        return [pscustomobject]@{ Success = $true; Status = $lastStatus; Attempts = $attempt }
+                        return [pscustomobject]@{ Success = $true; Reason = 'ok'; Status = $replyStatus; Attempts = $attempt }
                     }
                 }
             } catch {
-                $lastStatus = $_.Exception.Message
+                $lastExceptionText = $_.Exception.ToString()
             }
-            if ($attempt -lt $MaxAttempts) { Start-Sleep -Milliseconds 200 }
+            if ($attempt -lt $MaxAttempts) { Start-Sleep -Milliseconds $RetryDelayMs }
         }
-        return [pscustomobject]@{ Success = $false; Status = $lastStatus; Attempts = $MaxAttempts }
+
+        if ($lastReplyStatus) {
+            $status = $lastReplyStatus
+            if ($status -like 'Destination*Unreachable') {
+                $reason = 'unreachable'
+            } elseif ($status -eq 'TimedOut') {
+                $reason = 'timeout'
+            } else {
+                $reason = 'no_reply'
+            }
+        } elseif ($lastExceptionText) {
+            $reason = 'send_failed'
+            $status = $lastExceptionText
+        } else {
+            $reason = 'no_reply'
+            $status = 'No reply'
+        }
+        return [pscustomobject]@{ Success = $false; Reason = $reason; Status = $status; Attempts = $MaxAttempts }
     } finally {
-        $ping.Dispose()
+        if ($ping) { try { $ping.Dispose() } catch { } }
     }
 }
 
 Export-ModuleMember -Function @(
     'Get-AdapterList', 'Get-AdapterDisplayText', 'Get-AdapterInfo', 'Select-PreferredAdapter', 'Set-StaticIPv4',
-    'Set-DhcpIPv4', 'Test-ControllerConnection'
+    'Set-DhcpIPv4', 'Test-ControllerConnection', 'Get-PingReasonText'
 )

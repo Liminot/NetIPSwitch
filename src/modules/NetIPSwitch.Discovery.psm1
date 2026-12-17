@@ -37,8 +37,20 @@ function ConvertFrom-TsharkArpLine {
 
 function Find-TsharkPath {
     param([string]$Configured = '')
+    if ($Configured -and (Test-Path -LiteralPath $Configured -PathType Leaf)) { return [string]$Configured }
     $candidates = New-Object System.Collections.ArrayList
-    if ($Configured) { [void]$candidates.Add($Configured) }
+    $wiresharkUninstallPaths = @(
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Wireshark',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Wireshark'
+    )
+    foreach ($registryPath in $wiresharkUninstallPaths) {
+        try {
+            $installLocation = Get-ItemPropertyValue -LiteralPath $registryPath -Name 'InstallLocation' -ErrorAction Stop
+            if ($installLocation) {
+                [void]$candidates.Add((Join-Path ([string]$installLocation) 'tshark.exe'))
+            }
+        } catch { }
+    }
     if ($env:LOCALAPPDATA) { [void]$candidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\Wireshark\tshark.exe')) }
     try {
         $drives = @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue | Where-Object { $_.Root -match '^[A-Za-z]:\\$' })

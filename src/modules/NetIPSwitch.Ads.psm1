@@ -57,6 +57,18 @@ function Get-NetIPSwitchAdsCapability {
     }
 }
 
+function Close-NetIPSwitchAdsResources {
+    param($Timer, $Job)
+    if ($Timer) {
+        try { $Timer.Stop() } catch { }
+        try { $Timer.Dispose() } catch { }
+    }
+    if ($Job) {
+        try { Stop-Job -Job $Job -ErrorAction SilentlyContinue } catch { }
+        try { Remove-Job -Job $Job -Force -ErrorAction SilentlyContinue } catch { }
+    }
+}
+
 function Add-NetIPSwitchStaticAdsRoute {
     param(
         [Parameter(Mandatory = $true)][string]$ControllerIP,
@@ -75,67 +87,154 @@ function Add-NetIPSwitchStaticAdsRoute {
         throw (L 'ads.unsupported_selfsigned')
     }
 
-    $lastError = $null
+    $localRoutes = @(Get-AdsRoute -ErrorAction Stop)
+
+    $discoveryAttempts = 0
+    $lastDiscoveryError = $null
+    $discovered = $null
     for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        $discoveryAttempts = $attempt
         try {
             $target = @(Get-AdsRoute -All -Address $ControllerIP -Force -ErrorAction Stop |
                 Where-Object { $_.Address -eq $ControllerIP } |
                 Select-Object -First 1)
-            if ($target.Count -eq 0) { throw (L 'ads.discovery_failed' @($ControllerIP)) }
-            $name = [string]$target[0].Name
-            $netId = [string]$target[0].NetId
-            $address = [string]$target[0].Address
-
-            $existing = @(Get-AdsRoute -Name $name -ErrorAction SilentlyContinue |
-                Where-Object { $_.Address -eq $address } |
-                Select-Object -First 1)
-            if ($existing.Count -eq 0) {
-                $parameters = @{
-                    Name = $name
-                    NetId = $netId
-                    IPOrHostName = $address
-                    Credential = $Credential
-                    Quiet = $true
-                    Confirm = $false
-                    ErrorAction = 'Stop'
-                }
-                if ($SelfSigned) { $parameters.SelfSigned = $true }
-                & $Progress 'adding' $attempt
-                Add-AdsRoute @parameters | Out-Null
-            }
-            & $Progress 'verifying' $attempt
-            $route = @(Get-AdsRoute -Name $name -ErrorAction Stop | Select-Object -First 1)
-            if ($route.Count -eq 0) { throw (L 'ads.no_route_returned') }
-            $verification = @($route | Test-AdsRoute -ErrorAction Stop)
-            $verified = $verification.Count -gt 0
-            foreach ($item in $verification) {
-                if ($item -is [bool]) {
-                    if (-not $item) { $verified = $false }
-                } elseif ($item.PSObject.Properties.Name -contains 'Success') {
-                    if (-not [bool]$item.Success) { $verified = $false }
-                }
-            }
-            if (-not $verified) { throw (L 'ads.verify_failed') }
-            $first = @($route)[0]
-            return [pscustomobject]@{
-                Name = [string]$first.Name
-                NetId = [string]$first.NetId
-                Address = [string]$first.Address
-                SelfSigned = $SelfSigned
-                RemotePersistance = 'Static'
-                RouteVerified = $true
-                Verification = $verification
-                Attempts = $attempt
-            }
+            if ($target.Count -gt 0) { $discovered = $target[0]; break }
         } catch {
-            $lastError = $_.Exception
-            if ($attempt -lt $MaxAttempts) {
-                & $Progress 'retrying' $attempt
-                Start-Sleep -Milliseconds ($BaseDelayMs * $attempt)
-            }
+            $lastDiscoveryError = $_.Exception
+        }
+        if ($attempt -lt $MaxAttempts) {
+            & $Progress 'discovering' $attempt
+            Start-Sleep -Milliseconds ($BaseDelayMs * $attempt)
         }
     }
-    throw $lastError
+
+    if ($discovered) {
+        $name = [string]$discovered.Name
+        $netId = [string]$discovered.NetId
+        $address = [string]$discovered.Address
+    } else {
+        $localByAddress = @($localRoutes | Where-Object { [string]$_.Address -eq $ControllerIP })
+        if ($localByAddress.Count -eq 0) {
+            if ($lastDiscoveryError) { throw $lastDiscoveryError }
+            throw (L 'ads.discovery_failed' @($ControllerIP))
+        }
+        if ($localByAddress.Count -gt 1) {
+            $firstLocal = $localByAddress[0]
+            throw (L 'ads.route_conflict' @([string]$firstLocal.Name, [string]$firstLocal.NetId, [string]$firstLocal.Address, [string]$firstLocal.Name, [string]$firstLocal.NetId, [string]$firstLocal.Address))
+        }
+        $name = [string]$localByAddress[0].Name
+        $netId = [string]$localByAddress[0].NetId
+        $address = [string]$localByAddress[0].Address
+    }
+
+    $exactMatches = @($localRoutes | Where-Object {
+        [string]$_.Name -eq $name -and [string]$_.Address -eq $address -and [string]$_.NetId -eq $netId
+    })
+    $partialMatches = @($localRoutes | Where-Object {
+        $nameMatch = [string]$_.Name -eq $name
+        $addressMatch = [string]$_.Address -eq $address
+        $netIdMatch = [string]$_.NetId -eq $netId
+        ($nameMatch -or $addressMatch -or $netIdMatch) -and -not ($nameMatch -and $addressMatch -and $netIdMatch)
+    })
+    if ($exactMatches.Count -gt 1 -or $partialMatches.Count -gt 0) {
+        $conflictRoute = $(if ($exactMatches.Count -gt 0) { $exactMatches[0] } else { $partialMatches[0] })
+        throw (L 'ads.route_conflict' @($name, $netId, $address, [string]$conflictRoute.Name, [string]$conflictRoute.NetId, [string]$conflictRoute.Address))
+    }
+
+    $routeCreated = $false
+    $routeReused = $false
+    if ($exactMatches.Count -eq 1) {
+        $existing = $exactMatches[0]
+        $existingSecure = [bool]$existing.IsSecure
+        if ($existingSecure -ne [bool]$SelfSigned) {
+            throw (L 'ads.security_conflict' @($name, $netId, $address, $SelfSigned, [string]$existing.Security, $existingSecure))
+        }
+        $route = $existing
+        $routeReused = $true
+    } else {
+        $parameters = @{
+            Name = $name
+            NetId = $netId
+            IPOrHostName = $address
+            Credential = $Credential
+            Quiet = $true
+            Confirm = $false
+            ErrorAction = 'Stop'
+        }
+        if ($SelfSigned) { $parameters.SelfSigned = $true }
+        & $Progress 'adding' 1
+        Add-AdsRoute @parameters | Out-Null
+        $registeredRoutes = @(Get-AdsRoute -ErrorAction Stop)
+        $registeredByName = @($registeredRoutes | Where-Object { [string]$_.Name -eq $name })
+        if ($registeredByName.Count -eq 0) { throw (L 'ads.no_route_returned') }
+        if ($registeredByName.Count -gt 1) {
+            $firstRegistered = $registeredByName[0]
+            throw (L 'ads.route_conflict' @($name, $netId, $address, [string]$firstRegistered.Name, [string]$firstRegistered.NetId, [string]$firstRegistered.Address))
+        }
+        $registered = $registeredByName[0]
+        if ([string]$registered.Address -ne $address -or [string]$registered.NetId -ne $netId) {
+            throw (L 'ads.route_conflict' @($name, $netId, $address, [string]$registered.Name, [string]$registered.NetId, [string]$registered.Address))
+        }
+        $registeredSecure = [bool]$registered.IsSecure
+        if ($registeredSecure -ne [bool]$SelfSigned) {
+            throw (L 'ads.security_conflict' @($name, $netId, $address, $SelfSigned, [string]$registered.Security, $registeredSecure))
+        }
+        $route = $registered
+        $routeCreated = $true
+    }
+
+    $verificationResults = @()
+    $verificationError = $null
+    $verificationAttempts = 0
+    $verified = $false
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        $verificationAttempts = $attempt
+        $quiet = @()
+        $attemptVerified = $false
+        try {
+            $quiet = @($route | Test-AdsRoute -Quiet -ErrorAction Stop)
+            $attemptVerified = ($quiet.Count -gt 0)
+            foreach ($item in $quiet) {
+                if ($item -ne $true) { $attemptVerified = $false }
+            }
+            $verificationResults += [pscustomobject]@{ Attempt = $attempt; Result = ($quiet -join ','); Success = $attemptVerified }
+        } catch {
+            $verificationError = $_.Exception
+            $verificationResults += [pscustomobject]@{ Attempt = $attempt; Result = 'Exception'; Success = $false; Error = $_.Exception.Message }
+        }
+        if ($attemptVerified) {
+            $verified = $true
+            break
+        }
+        if ($attempt -lt $MaxAttempts) {
+            & $Progress 'verifying' $attempt
+            Start-Sleep -Milliseconds ($BaseDelayMs * $attempt)
+        }
+    }
+
+    $first = @($route)[0]
+    $verification = [pscustomobject]@{
+        Attempts = $verificationAttempts
+        Results = $verificationResults
+        Error = $(if ($verificationError) { $verificationError.ToString() } else { '' })
+    }
+    return [pscustomobject]@{
+        State = $(if ($verified) { 'Verified' } else { 'VerificationFailed' })
+        RouteCreated = $routeCreated
+        RouteVerified = $verified
+        RouteReused = $routeReused
+        Name = [string]$first.Name
+        NetId = [string]$first.NetId
+        Address = [string]$first.Address
+        SelfSigned = [bool]$first.IsSecure
+        IsSecure = [bool]$first.IsSecure
+        Security = [string]$first.Security
+        RemotePersistance = 'Static'
+        Verification = $verification
+        VerificationAttempts = $verificationAttempts
+        DiscoveryAttempts = $discoveryAttempts
+        Attempts = $verificationAttempts
+    }
 }
 
-Export-ModuleMember -Function 'Get-NetIPSwitchAdsCapability', 'Add-NetIPSwitchStaticAdsRoute'
+Export-ModuleMember -Function 'Get-NetIPSwitchAdsCapability', 'Add-NetIPSwitchStaticAdsRoute', 'Close-NetIPSwitchAdsResources'

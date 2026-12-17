@@ -356,11 +356,13 @@
             Update-UiAdapterInfo -Item $Selected -Force
             Write-NetIPSwitchLog -State $State -Message ('静态地址已应用：' + $Selected.Name + ' = ' + $IP + '/' + $Mask)
             if ($ControllerIP) {
-                $ping = Test-ControllerConnection -IPAddress $ControllerIP
+                $ping = Test-ControllerConnection -IPAddress $ControllerIP -LocalIP $IP
                 if ($ping.Success) {
                     Set-UiStatus (L 'status.controller_reachable' @($IP, $ControllerIP))
                 } else {
-                    Set-UiStatus (L 'status.ping_failed' @($ping.Status))
+                    $reasonText = Get-PingReasonText -Reason $ping.Reason
+                    Write-NetIPSwitchLog -State $State -Level 'WARN' -Message ('控制器 Ping 失败：目标=' + $ControllerIP + '；Reason=' + $ping.Reason + '；Status=' + $ping.Status + '；Attempts=' + $ping.Attempts)
+                    Set-UiStatus (L 'status.ping_failed' @($reasonText))
                 }
             } else {
                 Set-UiStatus (L 'status.apply_done' @($Selected.Name, $IP))
@@ -377,20 +379,24 @@
 
     function Invoke-UiAdsRoute {
         param([string]$ControllerIP)
+        if ($script:AdsJob) {
+            Set-UiStatus (L 'ads.working')
+            return $true
+        }
         $capability = Get-NetIPSwitchAdsCapability -AppDir $State.AppDir
         if (-not $capability.Available) {
             Set-UiStatus (L 'ads.unavailable_status')
             [void][System.Windows.Forms.MessageBox]::Show(
                 $capability.Message,
                 (L 'ads.unavailable_title'), 'OK', 'Information')
-            return
+            return $false
         }
         $answer = [System.Windows.Forms.MessageBox]::Show(
             (L 'ads.confirm_message' @($ControllerIP)),
             (L 'ads.confirm_title'), 'YesNo', 'Question')
-        if ($answer -ne 'Yes') { Set-UiStatus (L 'ads.skipped'); return }
+        if ($answer -ne 'Yes') { Set-UiStatus (L 'ads.skipped'); return $false }
         $credentialInfo = Show-NetIPSwitchCredentialDialog -ControllerIP $ControllerIP
-        if (-not $credentialInfo) { Set-UiStatus (L 'ads.cancelled'); return }
+        if (-not $credentialInfo) { Set-UiStatus (L 'ads.cancelled'); return $false }
         Set-UiBusy $true
         Set-UiStatus (L 'ads.working')
         $script:AdsStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -402,44 +408,89 @@
             Initialize-NetIPSwitchLocalization -AppDir $AppDir
             Add-NetIPSwitchStaticAdsRoute -ControllerIP $IP -Credential $Credential -SelfSigned $SelfSigned -AppDir $AppDir
         } -ArgumentList $ControllerIP, $credentialInfo.Credential, $credentialInfo.SelfSigned, $State.AppDir
-        $script:AdsTimer = New-Object System.Windows.Forms.Timer
-        $script:AdsTimer.Interval = 250
-        $script:AdsTimer.Add_Tick({
-            if ($script:AdsJob.State -in @('NotStarted', 'Running')) {
-                if ($script:AdsStopwatch.Elapsed.TotalSeconds -lt 90) {
-                    $script:NetIPSwitchStatusLabel.Text = (L 'ads.working') + ' (' + [int]$script:AdsStopwatch.Elapsed.TotalSeconds + 's)'
+        try {
+            $script:AdsTimer = New-Object System.Windows.Forms.Timer
+            $script:AdsTimer.Interval = 250
+            $script:AdsTimer.Add_Tick({
+                if (-not $script:AdsJob) {
+                    Close-NetIPSwitchAdsResources -Timer $script:AdsTimer -Job $null
+                    $script:AdsTimer = $null
+                    Set-UiBusy $false
                     return
                 }
-                Stop-Job -Job $script:AdsJob -ErrorAction SilentlyContinue
-            }
-            $script:AdsTimer.Stop()
-            try {
-                if ($script:AdsJob.State -in @('Completed', 'Failed')) {
-                    $route = Receive-Job -Job $script:AdsJob -ErrorAction Stop
-                } elseif ($script:AdsJob.State -eq 'Stopped') {
-                    throw (L 'ads.timeout')
-                } else {
-                    throw (L 'ads.error_status')
+                if ($form.IsDisposed) {
+                    Close-NetIPSwitchAdsResources -Timer $script:AdsTimer -Job $script:AdsJob
+                    $script:AdsTimer = $null
+                    $script:AdsJob = $null
+                    return
                 }
-                Write-NetIPSwitchLog -State $State -Message ('ADS 静态路由已添加：' + $route.Name + '；NetId=' + $route.NetId + '；SelfSigned=' + $route.SelfSigned + '；Verified=' + $route.RouteVerified)
-                if (-not $route.RouteVerified) { throw (L 'ads.verify_failed') }
-                Set-UiStatus (L 'ads.ready' @($route.Name, $route.NetId))
-                [void][System.Windows.Forms.MessageBox]::Show(
-                    (L 'ads.complete_message' @($route.Name, $route.NetId)),
-                    (L 'ads.complete_title'), 'OK', 'Information')
-            } catch {
-                Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message ('ADS 路由失败：' + $_.Exception.ToString() + [Environment]::NewLine + $_.InvocationInfo.PositionMessage + [Environment]::NewLine + $_.ScriptStackTrace)
-                [void][System.Windows.Forms.MessageBox]::Show((L 'ads.error_message' @($_.Exception.Message, $State.LogFile)), (L 'ads.error_title'), 'OK', 'Error')
-                Set-UiStatus (L 'ads.error_status')
-            } finally {
-                Remove-Job -Job $script:AdsJob -Force -ErrorAction SilentlyContinue
-                $script:AdsJob = $null
-                $script:AdsStopwatch.Stop()
-                $script:AdsTimer.Dispose()
-                Set-UiBusy $false
-            }
-        })
-        $script:AdsTimer.Start()
+                $timedOut = $false
+                if ($script:AdsJob.State -in @('NotStarted', 'Running')) {
+                    if ($script:AdsStopwatch.Elapsed.TotalSeconds -lt 90) {
+                        $script:NetIPSwitchStatusLabel.Text = (L 'ads.working') + ' (' + [int]$script:AdsStopwatch.Elapsed.TotalSeconds + 's)'
+                        return
+                    }
+                    $timedOut = $true
+                    Stop-Job -Job $script:AdsJob -ErrorAction SilentlyContinue
+                }
+                $script:AdsTimer.Stop()
+                try {
+                    if ($timedOut) {
+                        Write-NetIPSwitchLog -State $State -Level 'WARN' -Message ('ADS 路由操作超时：状态未知；可能已经添加；重新执行时会先检查并复用完全匹配的路由。目标=' + $ControllerIP + '；已等待=90s')
+                        Set-UiStatus (L 'ads.timeout_unknown_status')
+                        [void][System.Windows.Forms.MessageBox]::Show(
+                            (L 'ads.timeout_unknown_message' @($State.LogFile)),
+                            (L 'ads.timeout_unknown_title'), 'OK', 'Warning')
+                        return
+                    }
+                    if ($script:AdsJob.State -in @('Completed', 'Failed')) {
+                        $route = Receive-Job -Job $script:AdsJob -ErrorAction Stop
+                    } elseif ($script:AdsJob.State -eq 'Stopped') {
+                        throw (L 'ads.timeout')
+                    } else {
+                        throw (L 'ads.error_status')
+                    }
+                    if ($route.State -eq 'Verified') {
+                        $messageKey = $(if ($route.RouteReused) { 'ads.complete_message_reused' } else { 'ads.complete_message' })
+                        Write-NetIPSwitchLog -State $State -Message ('ADS 静态路由已验证：' + $route.Name + '；NetId=' + $route.NetId + '；Security=' + $route.Security + '；IsSecure=' + $route.IsSecure + '；Reused=' + $route.RouteReused + '；Created=' + $route.RouteCreated + '；Verified=' + $route.RouteVerified)
+                        Set-UiStatus (L 'ads.ready' @($route.Name, $route.NetId))
+                        [void][System.Windows.Forms.MessageBox]::Show(
+                            (L $messageKey @($route.Name, $route.NetId)),
+                            (L 'ads.complete_title'), 'OK', 'Information')
+                    } elseif ($route.State -eq 'VerificationFailed') {
+                        $attempts = [int]$route.VerificationAttempts
+                        $detail = [string]$route.Verification.Error
+                        if (-not $detail -and $route.Verification.Results) { $detail = ($route.Verification.Results | ConvertTo-Json -Compress -Depth 3) }
+                        Write-NetIPSwitchLog -State $State -Level 'WARN' -Message ('ADS 路由验证失败：' + $route.Name + '；NetId=' + $route.NetId + '；State=' + $route.State + '；Attempts=' + $attempts + '；Detail=' + $detail)
+                        Set-UiStatus (L 'ads.verify_failed_status')
+                        [void][System.Windows.Forms.MessageBox]::Show(
+                            (L 'ads.verify_failed_message' @($route.Name, $route.NetId, $attempts, $State.LogFile)),
+                            (L 'ads.verify_failed_title'), 'OK', 'Warning')
+                    } else {
+                        throw (L 'ads.error_status')
+                    }
+                } catch {
+                    Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message ('ADS 路由失败：' + $_.Exception.ToString() + [Environment]::NewLine + $_.InvocationInfo.PositionMessage + [Environment]::NewLine + $_.ScriptStackTrace)
+                    [void][System.Windows.Forms.MessageBox]::Show((L 'ads.error_message' @($_.Exception.Message, $State.LogFile)), (L 'ads.error_title'), 'OK', 'Error')
+                    Set-UiStatus (L 'ads.error_status')
+                } finally {
+                    Close-NetIPSwitchAdsResources -Timer $script:AdsTimer -Job $script:AdsJob
+                    $script:AdsJob = $null
+                    $script:AdsStopwatch.Stop()
+                    $script:AdsTimer = $null
+                    Set-UiBusy $false
+                }
+            })
+            $script:AdsTimer.Start()
+            return $true
+        } catch {
+            Close-NetIPSwitchAdsResources -Timer $script:AdsTimer -Job $script:AdsJob
+            $script:AdsTimer = $null
+            $script:AdsJob = $null
+            Set-UiBusy $false
+            Set-UiStatus (L 'ads.error_status')
+            throw
+        }
     }
 
     $btnAdvanced.Add_Click({
@@ -559,6 +610,7 @@
     $btnDiscover.Add_Click({
         $selected = $cmbAdapter.SelectedItem
         if (-not $selected) { [void][System.Windows.Forms.MessageBox]::Show((L 'hint.select_adapter'), (L 'hint.title')); return }
+        $adsStarted = $false
         Set-UiBusy $true
         try {
             $progressHandler = {
@@ -596,22 +648,20 @@
             $lblFound.Text = L 'discovery.controller_label' @($controller.IP, $controller.Mac, $controller.How)
             $lblFound.ForeColor = [System.Drawing.Color]::DarkGreen
             $applied = Invoke-UiStaticConfiguration -Selected $selected -IP $matched.IP -Mask $matched.Mask -Gateway '' -Dns1 '' -Dns2 '' -ControllerIP ([string]$controller.IP)
-            if ($applied) { Invoke-UiAdsRoute -ControllerIP ([string]$controller.IP) }
+            if ($applied) { $adsStarted = [bool](Invoke-UiAdsRoute -ControllerIP ([string]$controller.IP)) }
         } catch {
             Write-NetIPSwitchLog -State $State -Level 'ERROR' -Message ('发现流程失败：' + $_.Exception.ToString() + [Environment]::NewLine + $_.InvocationInfo.PositionMessage + [Environment]::NewLine + $_.ScriptStackTrace)
             [void][System.Windows.Forms.MessageBox]::Show((L 'status.discovery_failed') + ': ' + $_.Exception.Message + [Environment]::NewLine + (L 'app.log_path' @($State.LogFile)), (L 'error.title'), 'OK', 'Error')
             Set-UiStatus (L 'status.discovery_failed')
         } finally {
-            Set-UiBusy $false
+            if (-not $adsStarted) { Set-UiBusy $false }
         }
     })
 
     $form.Add_FormClosing({
-        if ($script:AdsJob) {
-            Stop-Job -Job $script:AdsJob -ErrorAction SilentlyContinue
-            Remove-Job -Job $script:AdsJob -Force -ErrorAction SilentlyContinue
-            $script:AdsJob = $null
-        }
+        Close-NetIPSwitchAdsResources -Timer $script:AdsTimer -Job $script:AdsJob
+        $script:AdsTimer = $null
+        $script:AdsJob = $null
     })
     Update-DependencyStatus
     $form.Add_Shown({ Reload-UiAdapters })
