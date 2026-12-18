@@ -62,3 +62,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 2026-12-17：NetIPSwitch 2.2.0 构建完成：`dist/NetIPSwitch-Setup-2.2.0.exe`（111,123,767 bytes，SHA256 434A0CE015FC379479AE18D992FC0E08935150E00507CD90E56EEDEBEDB0D722）；Windows PowerShell 5.1 与 pwsh 自测均 38/38；故障机交互安装、完整干净 VM 矩阵、TC3 SelfSigned 等验收项仍未完成，发布不改变未勾选验收状态。
 
 2026-12-17：`v2.2.0` 已正式发布，Release 为 <https://github.com/Liminot/NetIPSwitch/releases/tag/v2.2.0>；发布合并提交 `9a707dc11b9db212e9e1d941aceb7dd550a86b42`，标签注释对象 `56a5d6bbb9f1b67a5aed757d3609ef82bfb328c5`，标签目标为发布合并提交。Release 安装包名称、大小与 SHA256 已同本地 `dist/NetIPSwitch-Setup-2.2.0.exe` 核对一致。
+
+2026-12-18：当前 `main` 测试数据中的真实网卡 MAC、早期 TC2 示例 IP/MAC 及派生 AMS Net ID 已替换为虚构值；按用户确认保留公开 Git 历史、现有标签和 Release，不重写提交哈希。本次仅修改测试与项目记录，应用和安装包内容不变。

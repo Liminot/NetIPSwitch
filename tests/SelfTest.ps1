@@ -76,8 +76,8 @@ Invoke-Test '掩码与前缀转换' {
 }
 
 Invoke-Test 'MAC 规范化与 Beckhoff OUI' {
-    Assert-Equal '00010589038C' (Normalize-Mac '00-01-05-89-03-8c') 'MAC 规范化错误'
-    Assert-True (Test-BeckhoffMac '00:01:05:89:03:8C' @('000105')) 'Beckhoff OUI 未命中'
+    Assert-Equal '000105000001' (Normalize-Mac '00-01-05-00-00-01') 'MAC 规范化错误'
+    Assert-True (Test-BeckhoffMac '00:01:05:00:00:01' @('000105')) 'Beckhoff OUI 未命中'
     Assert-True (-not (Test-BeckhoffMac '02-11-22-33-44-55' @('000105'))) '其他 OUI 被误命中'
 }
 
@@ -94,16 +94,16 @@ Invoke-Test '本机地址推算' {
 }
 
 Invoke-Test 'tshark ARP 字段解析' {
-    $probe = ConvertFrom-TsharkArpLine -Line '00:01:05:89:03:8c,0.0.0.0,169.254.65.141,1' -Ouis @('000105')
+    $probe = ConvertFrom-TsharkArpLine -Line '00:01:05:00:00:01,0.0.0.0,169.254.65.141,1' -Ouis @('000105')
     Assert-Equal '169.254.65.141' $probe.IP 'ARP Probe 应取目标地址'
-    $reply = ConvertFrom-TsharkArpLine -Line '00:01:05:89:03:8c,192.168.1.10,192.168.1.87,2' -Ouis @('000105')
+    $reply = ConvertFrom-TsharkArpLine -Line '00:01:05:00:00:01,192.168.1.10,192.168.1.87,2' -Ouis @('000105')
     Assert-Equal '192.168.1.10' $reply.IP 'ARP 应答应取源地址'
-    $other = ConvertFrom-TsharkArpLine -Line 'e4:1f:d5:26:57:73,192.168.1.20,192.168.1.87,2' -Ouis @('000105')
+    $other = ConvertFrom-TsharkArpLine -Line '02:11:22:33:44:55,192.168.1.20,192.168.1.87,2' -Ouis @('000105')
     Assert-True ($null -eq $other) '其他厂商 ARP 被误命中'
-    $nbns = ConvertFrom-TsharkArpLine -Line '00:01:05:89:03:8c,,,,169.254.218.191' -Ouis @('000105')
-    Assert-Equal '169.254.218.191' $nbns.IP 'TC2 NBNS 源地址未识别'
+    $nbns = ConvertFrom-TsharkArpLine -Line '00:01:05:00:00:01,,,,169.254.253.191' -Ouis @('000105')
+    Assert-Equal '169.254.253.191' $nbns.IP 'TC2 NBNS 源地址未识别'
     Assert-Equal 'NBNS' $nbns.Protocol 'NBNS 协议类型未标记'
-    $otherNbns = ConvertFrom-TsharkArpLine -Line 'e4:1f:d5:26:57:73,,,,169.254.218.192' -Ouis @('000105')
+    $otherNbns = ConvertFrom-TsharkArpLine -Line '02:11:22:33:44:55,,,,169.254.253.192' -Ouis @('000105')
     Assert-True ($null -eq $otherNbns) '其他厂商 NBNS 被误命中'
 }
 
@@ -116,7 +116,7 @@ Invoke-Test 'tshark 正常 stderr 不中断 ARP 解析' {
             '@echo off',
             'echo %* > "%~dp0args.txt"',
             'echo Capturing on test 1>&2',
-            'echo 00:01:05:89:03:8c,192.168.1.10,192.168.1.87,2',
+            'echo 00:01:05:00:00:01,192.168.1.10,192.168.1.87,2',
             'exit /b 0'
         )
         $hit = Invoke-ArpSniff -Tshark $fake -Device 'test' -Seconds 1 -Ouis @('000105')
@@ -130,8 +130,8 @@ Invoke-Test 'tshark 正常 stderr 不中断 ARP 解析' {
 
 Invoke-Test '控制器按 MAC 去重' {
     $map = [ordered]@{}
-    Add-BeckhoffHit -FoundMap $map -Res @{ IP = '192.168.1.10'; Mac = '00-01-05-89-03-8C' } -How 'ARP 缓存'
-    Add-BeckhoffHit -FoundMap $map -Res @{ IP = '192.168.1.11'; Mac = '00:01:05:89:03:8c' } -How '网段扫描'
+    Add-BeckhoffHit -FoundMap $map -Res @{ IP = '192.168.1.10'; Mac = '00-01-05-00-00-01' } -How 'ARP 缓存'
+    Add-BeckhoffHit -FoundMap $map -Res @{ IP = '192.168.1.11'; Mac = '00:01:05:00:00:01' } -How '网段扫描'
     Assert-Equal 1 $map.Count '相同 MAC 未去重'
     Assert-Equal '192.168.1.10' (@($map.Values)[0].IP) '去重时覆盖了第一次结果'
 }
@@ -157,14 +157,14 @@ Invoke-Test 'Ping 本地地址等待与成功短路' {
     $local = [pscustomobject]@{
         Calls = 0
         First = @([pscustomobject]@{ IPAddress = '192.168.1.87'; PrefixLength = 24; Status = 'Up'; InterfaceAlias = 'Ethernet' })
-        Second = @([pscustomobject]@{ IPAddress = '169.254.218.87'; PrefixLength = 16; Status = 'Up'; InterfaceAlias = 'Ethernet' })
+        Second = @([pscustomobject]@{ IPAddress = '169.254.253.87'; PrefixLength = 16; Status = 'Up'; InterfaceAlias = 'Ethernet' })
     }
     $provider = {
         $local.Calls++
         if ($local.Calls -eq 1) { return $local.First }
         return $local.Second
     }.GetNewClosure()
-    $result = Test-ControllerConnection -IPAddress '169.254.218.41' -LocalIP '169.254.218.87' -PingFactory { $fake } -LocalAddressProvider $provider -AddressWaitMs 300 -RetryDelayMs 0
+    $result = Test-ControllerConnection -IPAddress '169.254.253.41' -LocalIP '169.254.253.87' -PingFactory { $fake } -LocalAddressProvider $provider -AddressWaitMs 300 -RetryDelayMs 0
     Assert-True $result.Success '同网段本机地址就绪后未返回成功'
     Assert-Equal 'ok' $result.Reason '成功 Reason 不是 ok'
     Assert-Equal 1 $result.Attempts '成功未短路'
@@ -173,11 +173,11 @@ Invoke-Test 'Ping 本地地址等待与成功短路' {
 
     $noLocalState = [pscustomobject]@{
         Calls = 0
-        Addresses = @([pscustomobject]@{ IPAddress = '169.254.218.88'; PrefixLength = 16; Status = 'Up'; InterfaceAlias = 'Ethernet' })
+        Addresses = @([pscustomobject]@{ IPAddress = '169.254.253.88'; PrefixLength = 16; Status = 'Up'; InterfaceAlias = 'Ethernet' })
     }
     $noLocalProvider = { $noLocalState.Calls++; return $noLocalState.Addresses }.GetNewClosure()
     $fakeNoLocal = New-FakePing -Results @($success)
-    $noLocalResult = Test-ControllerConnection -IPAddress '169.254.218.41' -PingFactory { $fakeNoLocal } -LocalAddressProvider $noLocalProvider -AddressWaitMs 100 -RetryDelayMs 0
+    $noLocalResult = Test-ControllerConnection -IPAddress '169.254.253.41' -PingFactory { $fakeNoLocal } -LocalAddressProvider $noLocalProvider -AddressWaitMs 100 -RetryDelayMs 0
     Assert-True $noLocalResult.Success '未传 LocalIP 时兼容路径失败'
     Assert-True ($noLocalState.Calls -ge 1) '未传 LocalIP 时未检查任一同网段地址'
 }
@@ -185,25 +185,25 @@ Invoke-Test 'Ping 本地地址等待与成功短路' {
 Invoke-Test 'Ping 失败分类 timeout/unreachable/no_reply/send_failed' {
     $timeout = [pscustomobject]@{ Status = [System.Net.NetworkInformation.IPStatus]::TimedOut }
     $unreachable = [pscustomobject]@{ Status = [System.Net.NetworkInformation.IPStatus]::DestinationHostUnreachable }
-    $local = @([pscustomobject]@{ IPAddress = '169.254.218.87'; PrefixLength = 16; Status = 'Up'; InterfaceAlias = 'Ethernet' })
+    $local = @([pscustomobject]@{ IPAddress = '169.254.253.87'; PrefixLength = 16; Status = 'Up'; InterfaceAlias = 'Ethernet' })
     $provider = { return $local }.GetNewClosure()
 
     $fakeTimeout = New-FakePing -Results @($timeout, $timeout, $timeout, $timeout, $timeout)
-    $r1 = Test-ControllerConnection -IPAddress '169.254.218.41' -LocalIP '169.254.218.87' -PingFactory { $fakeTimeout } -LocalAddressProvider $provider -AddressWaitMs 0 -RetryDelayMs 0
+    $r1 = Test-ControllerConnection -IPAddress '169.254.253.41' -LocalIP '169.254.253.87' -PingFactory { $fakeTimeout } -LocalAddressProvider $provider -AddressWaitMs 0 -RetryDelayMs 0
     Assert-Equal 'timeout' $r1.Reason 'TimedOut 未分类为 timeout'
     Assert-Equal 5 $r1.Attempts 'TimedOut 尝试次数错误'
 
     $fakeUnreachable = New-FakePing -Results @($unreachable, $unreachable, $unreachable, $unreachable, $unreachable)
-    $r2 = Test-ControllerConnection -IPAddress '169.254.218.41' -LocalIP '169.254.218.87' -PingFactory { $fakeUnreachable } -LocalAddressProvider $provider -AddressWaitMs 0 -RetryDelayMs 0
+    $r2 = Test-ControllerConnection -IPAddress '169.254.253.41' -LocalIP '169.254.253.87' -PingFactory { $fakeUnreachable } -LocalAddressProvider $provider -AddressWaitMs 0 -RetryDelayMs 0
     Assert-Equal 'unreachable' $r2.Reason 'DestinationHostUnreachable 未分类为 unreachable'
 
     $fakeNoReply = New-FakePing -Results @($null, $null, $null, $null, $null)
-    $r3 = Test-ControllerConnection -IPAddress '169.254.218.41' -LocalIP '169.254.218.87' -PingFactory { $fakeNoReply } -LocalAddressProvider $provider -AddressWaitMs 0 -RetryDelayMs 0
+    $r3 = Test-ControllerConnection -IPAddress '169.254.253.41' -LocalIP '169.254.253.87' -PingFactory { $fakeNoReply } -LocalAddressProvider $provider -AddressWaitMs 0 -RetryDelayMs 0
     Assert-Equal 'no_reply' $r3.Reason '空 PingReply 未分类为 no_reply'
 
     $sendError = New-Object System.Net.NetworkInformation.PingException -ArgumentList 'send boom'
     $fakeThrow = New-FakePing -Results @($sendError, $sendError, $sendError, $sendError, $sendError)
-    $r4 = Test-ControllerConnection -IPAddress '169.254.218.41' -LocalIP '169.254.218.87' -PingFactory { $fakeThrow } -LocalAddressProvider $provider -AddressWaitMs 0 -RetryDelayMs 0
+    $r4 = Test-ControllerConnection -IPAddress '169.254.253.41' -LocalIP '169.254.253.87' -PingFactory { $fakeThrow } -LocalAddressProvider $provider -AddressWaitMs 0 -RetryDelayMs 0
     Assert-Equal 'send_failed' $r4.Reason 'Send 异常未分类为 send_failed'
     Assert-Equal 5 $r4.Attempts 'Send 异常尝试次数错误'
     Assert-True ($r4.Status -like '*send boom*') 'Send 原始异常未保留到 Status'
@@ -213,9 +213,9 @@ Invoke-Test 'Ping 早期发送异常不覆盖后续 TimedOut' {
     $sendError = New-Object System.Net.NetworkInformation.PingException -ArgumentList 'send boom'
     $timeout = [pscustomobject]@{ Status = [System.Net.NetworkInformation.IPStatus]::TimedOut }
     $fake = New-FakePing -Results @($sendError, $timeout, $timeout, $timeout, $timeout)
-    $local = @([pscustomobject]@{ IPAddress = '169.254.218.87'; PrefixLength = 16; Status = 'Up'; InterfaceAlias = 'Ethernet' })
+    $local = @([pscustomobject]@{ IPAddress = '169.254.253.87'; PrefixLength = 16; Status = 'Up'; InterfaceAlias = 'Ethernet' })
     $provider = { return $local }.GetNewClosure()
-    $result = Test-ControllerConnection -IPAddress '169.254.218.41' -LocalIP '169.254.218.87' -PingFactory { $fake } -LocalAddressProvider $provider -AddressWaitMs 0 -RetryDelayMs 0
+    $result = Test-ControllerConnection -IPAddress '169.254.253.41' -LocalIP '169.254.253.87' -PingFactory { $fake } -LocalAddressProvider $provider -AddressWaitMs 0 -RetryDelayMs 0
     Assert-Equal 'timeout' $result.Reason '早期异常污染了后续 TimedOut'
     Assert-Equal 'TimedOut' $result.Status '最终 Status 不是真实 reply 状态'
     Assert-Equal 5 $result.Attempts '混合失败尝试次数错误'
@@ -223,11 +223,11 @@ Invoke-Test 'Ping 早期发送异常不覆盖后续 TimedOut' {
 
 Invoke-Test 'Ping 子网与非法前缀判定' {
     $networkModule = Get-Module NetIPSwitch.Network
-    $same = & $networkModule { param($A, $B, $P) Test-IPv4InSubnet -Address $A -NetworkAddress $B -PrefixLength $P } '169.254.218.41' '169.254.218.87' 16
+    $same = & $networkModule { param($A, $B, $P) Test-IPv4InSubnet -Address $A -NetworkAddress $B -PrefixLength $P } '169.254.253.41' '169.254.253.87' 16
     Assert-True $same '同 /16 子网未命中'
-    $different = & $networkModule { param($A, $B, $P) Test-IPv4InSubnet -Address $A -NetworkAddress $B -PrefixLength $P } '169.254.218.41' '169.254.13.87' 24
+    $different = & $networkModule { param($A, $B, $P) Test-IPv4InSubnet -Address $A -NetworkAddress $B -PrefixLength $P } '169.254.253.41' '169.254.13.87' 24
     Assert-True (-not $different) '不同 /24 子网被误判为同网段'
-    $invalid = & $networkModule { param($A, $B, $P) Test-IPv4InSubnet -Address $A -NetworkAddress $B -PrefixLength $P } '169.254.218.41' '169.254.218.87' 33
+    $invalid = & $networkModule { param($A, $B, $P) Test-IPv4InSubnet -Address $A -NetworkAddress $B -PrefixLength $P } '169.254.253.41' '169.254.253.87' 33
     Assert-True (-not $invalid) '非法前缀 33 未返回 false'
 }
 
@@ -495,7 +495,7 @@ Set-Content -LiteralPath (Join-Path $adsModuleDir 'TcXaeMgmt.psm1') -Value $adsM
 Set-Content -LiteralPath (Join-Path $adsModuleDir 'TcXaeMgmt.psd1') -Value "@{ ModuleVersion = '99.0.0'; RootModule = 'TcXaeMgmt.psm1' }" -Encoding ASCII
 $adsModulePath = Join-Path $adsModuleDir 'TcXaeMgmt.psd1'
 $adsCredential = New-Object System.Management.Automation.PSCredential -ArgumentList @('Administrator', (ConvertTo-SecureString 'secret' -AsPlainText -Force))
-$script:FakeAdsTarget = [pscustomobject]@{ Name = 'CX_TEST'; NetId = '169.254.218.191.1.1'; Address = '169.254.218.191' }
+$script:FakeAdsTarget = [pscustomobject]@{ Name = 'CX_TEST'; NetId = '169.254.253.191.1.1'; Address = '169.254.253.191' }
 
 function New-FakeAdsRoute {
     param(
@@ -786,7 +786,7 @@ try {
     }
 
     Invoke-Test 'ADS Address 冲突时停止且不添加' {
-        $conflict = New-FakeAdsRoute -Name $script:FakeAdsTarget.Name -NetId $script:FakeAdsTarget.NetId -Address '169.254.218.192'
+        $conflict = New-FakeAdsRoute -Name $script:FakeAdsTarget.Name -NetId $script:FakeAdsTarget.NetId -Address '169.254.253.192'
         $state = New-FakeAdsState -NameRoute $conflict
         $global:FakeAds = $state
         $threw = $false
